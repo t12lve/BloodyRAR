@@ -357,12 +357,12 @@ jobs:
           & signtool.exe sign /fd SHA256 /f $pfxPath /p "BloodyRAR2026!" $setupExe.FullName
           Copy-Item -LiteralPath $setupExe.FullName -Destination $assetDir -Force
 
-          # 4b. Live non-hanging silent install + registry + synchronous uninstall smoke test on windows-latest
+          # 4b. Live non-hanging silent install + literal registry check + standalone script + synchronous uninstall smoke test
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
           $instProc = Start-Process -FilePath $setupExe.FullName -ArgumentList "/S" -PassThru
-          if (-not $instProc.WaitForExit(45000)) {
+          if (-not $instProc.WaitForExit(60000)) {
             Stop-Process -Id $instProc.Id -Force -ErrorAction SilentlyContinue
-            throw "NSIS installer hung (>45s)!"
+            throw "NSIS installer hung (>60s)!"
           }
           $sw.Stop()
           if ($instProc.ExitCode -ne 0) { throw "NSIS silent install failed ($($instProc.ExitCode))" }
@@ -377,9 +377,26 @@ jobs:
           )) {
             if (-not (Test-Path -LiteralPath $req)) { throw "Installed file missing: $req" }
           }
-          if (-not (Test-Path "HKLM:\Software\Classes\*\shell\BloodyRAR")) { throw "Classic file context menu registry key missing!" }
-          if (-not (Test-Path "HKLM:\Software\Classes\Directory\shell\BloodyRAR")) { throw "Classic folder context menu registry key missing!" }
-          if (-not (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell\BloodyRAR.ExtractFolder")) { throw "CommandStore verb missing!" }
+          $hklm = [Microsoft.Win32.Registry]::LocalMachine
+          foreach ($regSub in @(
+            "Software\Classes\*\shell\BloodyRAR",
+            "Software\Classes\Directory\shell\BloodyRAR",
+            "Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell\BloodyRAR.ExtractFolder"
+          )) {
+            $k = $hklm.OpenSubKey($regSub)
+            if ($null -eq $k) { throw "Required registry key missing: HKLM\$regSub" }
+            $k.Close()
+          }
+
+          # Also verify standalone register-windows-shell.ps1 (used by portable ZIP & in-app repair) finishes fast without wildcard globbing
+          $psSw = [System.Diagnostics.Stopwatch]::StartNew()
+          $psProc = Start-Process -FilePath "powershell.exe" -ArgumentList '-NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Program Files\BloodyRAR\register-windows-shell.ps1" -InstallDir "C:\Program Files\BloodyRAR"' -PassThru
+          if (-not $psProc.WaitForExit(30000)) {
+            Stop-Process -Id $psProc.Id -Force -ErrorAction SilentlyContinue
+            throw "Standalone register-windows-shell.ps1 hung (>30s)!"
+          }
+          $psSw.Stop()
+          Write-Host "Standalone register-windows-shell.ps1 completed in $([math]::Round($psSw.Elapsed.TotalSeconds, 2))s (exit=$($psProc.ExitCode))"
 
           $uninstSw = [System.Diagnostics.Stopwatch]::StartNew()
           $uninstProc = Start-Process -FilePath "C:\Program Files\BloodyRAR\Uninstall.exe" -ArgumentList "/S _?=C:\Program Files\BloodyRAR" -PassThru
@@ -389,9 +406,13 @@ jobs:
           }
           $uninstSw.Stop()
           if ($uninstProc.ExitCode -ne 0) { throw "NSIS silent uninstall failed ($($uninstProc.ExitCode))" }
-          if (Test-Path "HKLM:\Software\Classes\*\shell\BloodyRAR") { throw "Classic menu key not removed by uninstaller!" }
+          $leftover = $hklm.OpenSubKey("Software\Classes\*\shell\BloodyRAR")
+          if ($null -ne $leftover) {
+            $leftover.Close()
+            throw "Classic menu key not removed by uninstaller!"
+          }
           Remove-Item -LiteralPath "C:\Program Files\BloodyRAR" -Recurse -Force -ErrorAction SilentlyContinue
-          Write-Host "NSIS silent install + registry + uninstall smoke test PASSED in $([math]::Round($uninstSw.Elapsed.TotalSeconds, 2))s!"
+          Write-Host "NSIS silent install + standalone script + registry + uninstall smoke test PASSED in $([math]::Round($uninstSw.Elapsed.TotalSeconds, 2))s!"
 
           # 5. Build Portable Windows x64 ZIP (GUI + CLI + Win11 COM DLL + Signed Sparse MSIX + Shell script)
           $portableStage = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-portable"

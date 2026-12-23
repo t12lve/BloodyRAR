@@ -137,7 +137,7 @@ Section "BloodyRAR (Application Native GPU + Menu Contextuel Windows 11)" SecMai
 
   ; 2. Register Windows 11 Primary Context Menu (Sparse MSIX + IExplorerCommand) with -InputFormat None & hard timeout
   DetailPrint "Enregistrement du menu principal Windows 11 (Sparse MSIX)..."
-  nsExec::ExecToLog /TIMEOUT=20000 'powershell.exe -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly'
+  nsExec::ExecToLog /TIMEOUT=30000 'powershell.exe -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly'
   Pop $0
 
   ; Notify Windows Shell immediately

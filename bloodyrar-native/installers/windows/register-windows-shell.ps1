@@ -51,17 +51,28 @@ if ($Uninstall) {
     } catch {}
 
     if (-not $MsixOnly) {
-        foreach ($root in @("HKLM:\Software\Classes", "HKCU:\Software\Classes")) {
-            Remove-Item -Path "$root\*\shell\BloodyRAR" -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -Path "$root\Directory\shell\BloodyRAR" -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -Path "$root\Directory\Background\shell\BloodyRAR" -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -Path "$root\BloodyRAR.Archive" -Recurse -Force -ErrorAction SilentlyContinue
+        # Use .NET Registry API directly for literal "*" key (never use PowerShell -Path with "\*", which globs all 15,000+ HKLM:\Software\Classes subkeys!)
+        foreach ($hive in @([Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser)) {
+            foreach ($subKey in @(
+                "Software\Classes\*\shell\BloodyRAR",
+                "Software\Classes\Directory\shell\BloodyRAR",
+                "Software\Classes\Directory\Background\shell\BloodyRAR",
+                "Software\Classes\BloodyRAR.Archive"
+            )) {
+                try { $hive.DeleteSubKeyTree($subKey, $false) } catch {}
+            }
             foreach ($ext in @(".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".zst", ".tzst")) {
-                Remove-ItemProperty -Path "$root\$ext\OpenWithProgids" -Name "BloodyRAR.Archive" -ErrorAction SilentlyContinue
+                try {
+                    $k = $hive.OpenSubKey("Software\Classes\$ext\OpenWithProgids", $true)
+                    if ($null -ne $k) {
+                        $k.DeleteValue("BloodyRAR.Archive", $false)
+                        $k.Close()
+                    }
+                } catch {}
             }
         }
         foreach ($k in $CommandKeys) {
-            Remove-Item -Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell\$k" -Recurse -Force -ErrorAction SilentlyContinue
+            try { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree("Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell\$k", $false) } catch {}
         }
         Notify-Explorer
     }
@@ -70,8 +81,9 @@ if ($Uninstall) {
 }
 
 if (-not $MsixOnly) {
-    # 1. Classic Cascading Menu via HKLM CommandStore (works on EVERY file, even when WinRAR owns .zip/.rar)
-    $CmdStore = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell"
+    # 1. Classic Cascading Menu via HKLM CommandStore (uses .NET Registry API so literal "*" never triggers PowerShell wildcard globbing)
+    $hklm = [Microsoft.Win32.Registry]::LocalMachine
+    $cmdStoreRel = "Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell"
     $Verbs = @(
         @{ Id = "BloodyRAR.Open";          Label = "Ouvrir avec BloodyRAR";          Cmd = "`"$ExePath`" --open `"%1`"" },
         @{ Id = "BloodyRAR.ExtractDialog"; Label = "Extraire les fichiers...";       Cmd = "`"$ExePath`" --extract-dialog `"%1`"" },
@@ -83,42 +95,49 @@ if (-not $MsixOnly) {
     )
 
     foreach ($v in $Verbs) {
-        $k = Join-Path $CmdStore $v.Id
-        New-Item -Path (Join-Path $k "command") -Force | Out-Null
-        Set-ItemProperty -Path $k -Name "(Default)" -Value $v.Label
-        Set-ItemProperty -Path $k -Name "Icon" -Value "$ExePath,0"
-        Set-ItemProperty -Path (Join-Path $k "command") -Name "(Default)" -Value $v.Cmd
+        $vk = $hklm.CreateSubKey("$cmdStoreRel\$($v.Id)")
+        $vk.SetValue("", $v.Label)
+        $vk.SetValue("Icon", "$ExePath,0")
+        $vk.Close()
+        $ck = $hklm.CreateSubKey("$cmdStoreRel\$($v.Id)\command")
+        $ck.SetValue("", $v.Cmd)
+        $ck.Close()
     }
 
-    $FileMenuKey = "HKLM:\Software\Classes\*\shell\BloodyRAR"
-    New-Item -Path $FileMenuKey -Force | Out-Null
-    Set-ItemProperty -Path $FileMenuKey -Name "MUIVerb" -Value "BloodyRAR"
-    Set-ItemProperty -Path $FileMenuKey -Name "Icon" -Value "$ExePath,0"
-    Set-ItemProperty -Path $FileMenuKey -Name "SubCommands" -Value "BloodyRAR.Open;BloodyRAR.ExtractDialog;BloodyRAR.ExtractFolder;BloodyRAR.ExtractHere;BloodyRAR.Test;BloodyRAR.AddDialog;BloodyRAR.QuickZip"
+    $fk = $hklm.CreateSubKey("Software\Classes\*\shell\BloodyRAR")
+    $fk.SetValue("MUIVerb", "BloodyRAR")
+    $fk.SetValue("Icon", "$ExePath,0")
+    $fk.SetValue("SubCommands", "BloodyRAR.Open;BloodyRAR.ExtractDialog;BloodyRAR.ExtractFolder;BloodyRAR.ExtractHere;BloodyRAR.Test;BloodyRAR.AddDialog;BloodyRAR.QuickZip")
+    $fk.Close()
 
-    $DirMenuKey = "HKLM:\Software\Classes\Directory\shell\BloodyRAR"
-    New-Item -Path $DirMenuKey -Force | Out-Null
-    Set-ItemProperty -Path $DirMenuKey -Name "MUIVerb" -Value "BloodyRAR"
-    Set-ItemProperty -Path $DirMenuKey -Name "Icon" -Value "$ExePath,0"
-    Set-ItemProperty -Path $DirMenuKey -Name "SubCommands" -Value "BloodyRAR.AddDialog;BloodyRAR.QuickZip;BloodyRAR.Open"
+    $dk = $hklm.CreateSubKey("Software\Classes\Directory\shell\BloodyRAR")
+    $dk.SetValue("MUIVerb", "BloodyRAR")
+    $dk.SetValue("Icon", "$ExePath,0")
+    $dk.SetValue("SubCommands", "BloodyRAR.AddDialog;BloodyRAR.QuickZip;BloodyRAR.Open")
+    $dk.Close()
 
-    $BgMenuKey = "HKLM:\Software\Classes\Directory\Background\shell\BloodyRAR"
-    New-Item -Path (Join-Path $BgMenuKey "command") -Force | Out-Null
-    Set-ItemProperty -Path $BgMenuKey -Name "MUIVerb" -Value "Ouvrir BloodyRAR ici"
-    Set-ItemProperty -Path $BgMenuKey -Name "Icon" -Value "$ExePath,0"
-    Set-ItemProperty -Path (Join-Path $BgMenuKey "command") -Name "(Default)" -Value "`"$ExePath`" `"%V`""
+    $bk = $hklm.CreateSubKey("Software\Classes\Directory\Background\shell\BloodyRAR")
+    $bk.SetValue("MUIVerb", "Ouvrir BloodyRAR ici")
+    $bk.SetValue("Icon", "$ExePath,0")
+    $bk.Close()
+    $bck = $hklm.CreateSubKey("Software\Classes\Directory\Background\shell\BloodyRAR\command")
+    $bck.SetValue("", "`"$ExePath`" `"%V`"")
+    $bck.Close()
 
-    $ProgId = "HKLM:\Software\Classes\BloodyRAR.Archive"
-    New-Item -Path "$ProgId\DefaultIcon" -Force | Out-Null
-    New-Item -Path "$ProgId\shell\open\command" -Force | Out-Null
-    Set-ItemProperty -Path $ProgId -Name "(Default)" -Value "Archive BloodyRAR"
-    Set-ItemProperty -Path "$ProgId\DefaultIcon" -Name "(Default)" -Value "$ExePath,0"
-    Set-ItemProperty -Path "$ProgId\shell\open\command" -Name "(Default)" -Value "`"$ExePath`" --open `"%1`""
+    $pk = $hklm.CreateSubKey("Software\Classes\BloodyRAR.Archive")
+    $pk.SetValue("", "Archive BloodyRAR")
+    $pk.Close()
+    $pik = $hklm.CreateSubKey("Software\Classes\BloodyRAR.Archive\DefaultIcon")
+    $pik.SetValue("", "$ExePath,0")
+    $pik.Close()
+    $pck = $hklm.CreateSubKey("Software\Classes\BloodyRAR.Archive\shell\open\command")
+    $pck.SetValue("", "`"$ExePath`" --open `"%1`"")
+    $pck.Close()
 
     foreach ($ext in @(".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".zst", ".tzst")) {
-        $owp = "HKLM:\Software\Classes\$ext\OpenWithProgids"
-        New-Item -Path $owp -Force | Out-Null
-        New-ItemProperty -Path $owp -Name "BloodyRAR.Archive" -PropertyType String -Value "" -Force | Out-Null
+        $ek = $hklm.CreateSubKey("Software\Classes\$ext\OpenWithProgids")
+        $ek.SetValue("BloodyRAR.Archive", "")
+        $ek.Close()
     }
 }
 
