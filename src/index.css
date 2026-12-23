@@ -30,6 +30,10 @@
     --m3-on-secondary-container: #24191e;
     --blood-meniscus: rgba(155, 24, 46, 0.35);
     --blood-pool: #7a1022;
+    --scrollbar-track: #f3ede9;
+    --scrollbar-thumb: #9e8f96;
+    accent-color: var(--m3-primary);
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 
   .dark {
@@ -56,6 +60,10 @@
     --m3-accent-text: #f06a7e;
     --blood-meniscus: rgba(235, 92, 114, 0.45);
     --blood-pool: #8c1528;
+    --scrollbar-track: #131016;
+    --scrollbar-thumb: #4b3d4f;
+    accent-color: var(--m3-primary);
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 
   :root:not(.dark) {
@@ -146,6 +154,46 @@
   }
 }
 
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 60;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  background: var(--m3-primary);
+  color: var(--m3-on-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:not(:focus-within):not(:active) {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -156,18 +204,24 @@
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Subtle crimson lacquer progress sheen inside ExtractionBoxModal */
+/* Subtle crimson lacquer progress sheen overlay inside ExtractionBoxModal */
 @keyframes blood-sheen {
   0% {
     transform: translateX(-100%);
   }
   100% {
-    transform: translateX(220%);
+    transform: translateX(260%);
   }
 }
 
 .blood-progress-sheen {
-  animation: blood-sheen 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 210, 218, 0.42) 50%,
+    transparent 100%
+  );
+  animation: blood-sheen 1.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -176,5 +230,6 @@
   }
   .blood-progress-sheen {
     animation: none !important;
+    opacity: 0 !important;
   }
 }

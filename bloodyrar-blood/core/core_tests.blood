@@ -3,51 +3,34 @@ namespace bloodyrar_core
 test "CRC32 IEEE 802.3 sur 123456789" {
     let bytes = std.bytes.of_str("123456789")
     assert crc32_of(bytes) == 0xCBF43926u32
+    assert crc32_hex(bytes) == "CBF43926"
 }
 
-test "Zip-Slip bloque traversee, lecteur Windows, UNC et CON" {
-    let bad_traversal = try {
-        let _ = sanitize_entry_path("../../Windows/System32/evil.dll")?
+fn rejects_unsafe_path(raw: str) -> bool fails { ArchiveError } {
+    try {
+        let _ = sanitize_entry_path(raw)?
         false
     } catch {
         ArchiveError.UnsafePath { .. } => true
-        _ => false
+        _ => ?
     }
-    assert bad_traversal
+}
 
-    let bad_drive = try {
-        let _ = sanitize_entry_path("C:\\Users\\victim\\file.txt")?
-        false
-    } catch {
-        ArchiveError.UnsafePath { .. } => true
-        _ => false
-    }
-    assert bad_drive
-
-    let bad_unc = try {
-        let _ = sanitize_entry_path("\\\\server\\share\\file.txt")?
-        false
-    } catch {
-        ArchiveError.UnsafePath { .. } => true
-        _ => false
-    }
-    assert bad_unc
-
-    let bad_device = try {
-        let _ = sanitize_entry_path("folder/CON.txt")?
-        false
-    } catch {
-        ArchiveError.UnsafePath { .. } => true
-        _ => false
-    }
-    assert bad_device
+test "Zip-Slip bloque traversee, lecteur Windows, UNC et peripheriques reserves" {
+    assert rejects_unsafe_path("../../Windows/System32/evil.dll")?
+    assert rejects_unsafe_path("C:\\Users\\victim\\file.txt")?
+    assert rejects_unsafe_path("\\\\server\\share\\file.txt")?
+    assert rejects_unsafe_path("folder/CON.txt")?
+    assert rejects_unsafe_path("folder/Con.txt")?
+    assert rejects_unsafe_path("folder/com9.log")?
+    assert rejects_unsafe_path("Lpt4")?
 
     let safe = sanitize_entry_path("Calques\\Paysage_2X\\ciel_hd.png")?
     assert safe == "Calques/Paysage_2X/ciel_hd.png"
 }
 
 test "Compression et decompression Deflate, Gzip et Zstd" {
-    let text = "BloodyRAR Material 3 en Blood natif — moteur sans unsafe et sans GC."
+    let text = "BloodyRAR Dracula en Blood natif — moteur sans unsafe et sans GC."
     let raw = std.bytes.of_str(text)
 
     let z_packed = compress_entry(raw, .Zip, 6)
@@ -80,7 +63,7 @@ test "Preparation d extraction validee CRC32 et Zip-Slip" {
         false
     } catch {
         ArchiveError.CrcMismatch { .. } => true
-        _ => false
+        _ => ?
     }
     assert bad_crc
 }

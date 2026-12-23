@@ -56,9 +56,14 @@ export function BloodLiquidCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const skinRef = useRef<AppSkin>(skin);
   const enabledRef = useRef<boolean>(enabled);
+  const syncPlaybackRef = useRef<(() => void) | null>(null);
 
   skinRef.current = skin;
   enabledRef.current = enabled;
+
+  useEffect(() => {
+    syncPlaybackRef.current?.();
+  }, [skin, enabled]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -98,18 +103,6 @@ export function BloodLiquidCanvas({
       canvas.height = Math.round(cssHeight * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(canvas);
-
-    const io = new IntersectionObserver(
-      (entries) => {
-        isVisible = entries[0]?.isIntersecting ?? true;
-      },
-      { threshold: 0.05 }
-    );
-    io.observe(canvas);
 
     const splash = (normX: number, strength: number) => {
       const idx = Math.max(2, Math.min(N - 3, Math.round(normX * (N - 1))));
@@ -262,24 +255,66 @@ export function BloodLiquidCanvas({
       ctx.stroke();
     };
 
-    const loop = () => {
-      if (isVisible && !document.hidden) {
-        drawFrame(true);
-      }
-      if (!prefersReduced) {
-        rafId = window.requestAnimationFrame(loop);
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
       }
     };
 
-    drawFrame(false);
-    if (!prefersReduced) {
+    const loop = () => {
+      rafId = 0;
+      if (!enabledRef.current || prefersReduced) {
+        return;
+      }
+      if (isVisible && !document.hidden) {
+        drawFrame(true);
+      }
       rafId = window.requestAnimationFrame(loop);
-    }
+    };
+
+    const syncPlayback = () => {
+      drawFrame(false);
+      if (enabledRef.current && !prefersReduced && isVisible && !document.hidden) {
+        if (rafId === 0) {
+          rafId = window.requestAnimationFrame(loop);
+        }
+      } else {
+        stopLoop();
+      }
+    };
+
+    syncPlaybackRef.current = syncPlayback;
+
+    const handleVisibilityChange = () => {
+      syncPlayback();
+    };
+
+    resize();
+    const ro = new ResizeObserver(() => {
+      resize();
+      drawFrame(false);
+    });
+    ro.observe(canvas);
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        isVisible = entries[0]?.isIntersecting ?? true;
+        syncPlayback();
+      },
+      { threshold: 0.05 }
+    );
+    io.observe(canvas);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    syncPlayback();
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      syncPlaybackRef.current = null;
+      stopLoop();
       ro.disconnect();
       io.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       canvas.removeEventListener('pointermove', handlePointerMove);
       canvas.removeEventListener('pointerdown', handlePointerDown);
     };

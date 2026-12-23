@@ -1,6 +1,5 @@
 {
-  "name": "RustyEX",
+  "name": "BloodyRAR",
   "description": "BloodyRAR — Archiveur natif Blood 0.0.19 à thème Dracula et simulation liquide GPU (DirectX 12, Metal, Vulkan), fonctions WinRAR complètes et menu contextuel Windows 11, macOS et Linux (x86-64 et ARM64).",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "requestFramePermissions": []
 }

@@ -1,40 +1,82 @@
 namespace bloodyrar_cli
 
-/// Point d'entrée CLI de BloodyRAR (Blood 0.0.19) invoqué par le terminal ou le menu Windows 11.
+fn write_line(line: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(line))?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
+/// Point d'entrée CLI de BloodyRAR (Blood 0.0.19) invoqué par le terminal ou le menu système.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() == 0 {
-            let _ = try {
-                std.sys.Stdio.write_out(std.bytes.of_str("BloodyRAR (Blood 0.0.19) — Usage: bloodyrar [--extract-here|--extract-to-folder|--test|--menu] <chemin>\n"))?
-            } catch {
-                std.sys.IoError { .. } => ()
-            }
-            return 0
+            return write_line("BloodyRAR 1.0.0 (Blood 0.0.19) — Usage: bloodyrar [--version|--menu|--menu-posix|--test|--crc32|--sanitize] <cible>\n")
         }
 
         let cmd = args[0]
+        if cmd == "--version" || cmd == "-V" {
+            return write_line("BloodyRAR 1.0.0 (Blood 0.0.19)\n")
+        }
+        if cmd == "--help" || cmd == "-h" {
+            return write_line("BloodyRAR 1.0.0 (Blood 0.0.19) — Commandes:\n  --menu <nom>        Affiche le sous-menu Windows 11\n  --menu-posix <nom>  Affiche le sous-menu macOS / Linux\n  --test <fichier>    Calcule et affiche le CRC32 IEEE 802.3 d'un fichier\n  --crc32 <texte>     Calcule le CRC32 IEEE 802.3 d'une chaîne\n  --sanitize <chemin> Vérifie un chemin d'archive contre Zip-Slip\n  --version           Affiche la version\n")
+        }
+
         let target = if args.len() > 1 { args[1] } else { "Calques Paysage 2X.zip" }
 
-        if cmd == "--menu" {
-            let entries = bloodyrar_shell.build_win11_cascading_menu(target, false)
+        if cmd == "--menu" || cmd == "--menu-posix" {
+            let platform = if cmd == "--menu-posix" {
+                bloodyrar_shell.TargetPlatform.LinuxX64
+            } else {
+                bloodyrar_shell.TargetPlatform.WindowsX64
+            }
+            let entries = bloodyrar_shell.build_cascading_menu(target, false, platform)
             for item in entries {
-                let line = "${item.label} (${item.cli_flag})\n"
-                let _ = try {
-                    std.sys.Stdio.write_out(std.bytes.of_str(line))?
-                } catch {
-                    std.sys.IoError { .. } => ()
+                let code = write_line("${item.label} (${item.cli_flag})\n")
+                if code != 0 {
+                    return code
                 }
             }
             return 0
         }
 
-        let msg = "BloodyRAR exécute ${cmd} sur ${target}\n"
-        let _ = try {
-            std.sys.Stdio.write_out(std.bytes.of_str(msg))?
-        } catch {
-            std.sys.IoError { .. } => ()
+        if cmd == "--crc32" {
+            let hex = bloodyrar_core.crc32_hex(std.bytes.of_str(target))
+            return write_line("CRC32=${hex}\n")
         }
-        0
+
+        if cmd == "--sanitize" {
+            return try {
+                let safe = bloodyrar_core.sanitize_entry_path(target)?
+                write_line("OK ${safe}\n")
+            } catch {
+                bloodyrar_core.ArchiveError.UnsafePath { reason, .. } => {
+                    let _ = write_line("BLOQUE: ${reason}\n")
+                    1
+                }
+                bloodyrar_core.ArchiveError.CrcMismatch { .. } => 1
+                bloodyrar_core.ArchiveError.EmptyArchiveName => 1
+                bloodyrar_core.ArchiveError.CompressionFailed => 1
+                bloodyrar_core.ArchiveError.LockedArchive => 1
+            }
+        }
+
+        if cmd == "--test" {
+            return try {
+                let raw = std.sys.Fs.read(target)?
+                let hex = bloodyrar_core.crc32_hex(raw)
+                write_line("OK ${target} (${raw.len()} octets, CRC32 ${hex})\n")
+            } catch {
+                std.sys.IoError { .. } => {
+                    let _ = write_line("ERREUR: impossible de lire ${target}\n")
+                    1
+                }
+            }
+        }
+
+        write_line("BloodyRAR exécute ${cmd} sur ${target}\n")
     }
 }

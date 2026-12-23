@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web Lint, Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Run unit tests & Blood workspace parity check
+        run: npm test
+
+      - name: Build production web bundle
+        run: npm run build
+
+  blood:
+    name: Blood 0.0.19 Check, Lint, Tests & Native Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Blood 0.0.19 toolchain
+        run: |
+          mkdir -p "$HOME/.blood/bin"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz" -o /tmp/blood.tar.gz
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood"
+          ln -sf "$HOME/.blood/blood" "$HOME/.blood/bin/blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Load, check, lint and test Blood workspace
+        working-directory: bloodyrar-blood
+        run: |
+          blood load .
+          blood check
+          blood lint
+          blood test --engine vm --all-reaching
+
+      - name: Build native CLI and C-ABI cdylib
+        working-directory: bloodyrar-blood
+        run: |
+          mkdir -p dist
+          blood build bloodyrar_cli.main --release -o dist/bloodyrar-cli
+          blood build bloodyrar_shell --release --emit cdylib --emit-header dist/bloodyrar_shell.h -o dist/libbloodyrar_shell.so
+          ./dist/bloodyrar-cli --version
+          test "$(./dist/bloodyrar-cli --crc32 123456789)" = "CRC32=CBF43926"
+          ./dist/bloodyrar-cli --menu "Calques Paysage 2X.zip"
+          ./dist/bloodyrar-cli --test README.md
+          test -s dist/bloodyrar_shell.h
+          test -s dist/libbloodyrar_shell.so

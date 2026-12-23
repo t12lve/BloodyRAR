@@ -225,11 +225,11 @@ export function Win11ContextMenuView({
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
               <tr className="border-b border-[#2D2D2D] text-xs text-[#A8A8A8]">
-                <th className="py-2.5 pl-4 pr-3 font-normal w-[38%]">Nom</th>
-                <th className="py-2.5 px-3 font-normal w-[22%]">Modifié le</th>
-                <th className="py-2.5 px-3 font-normal w-[22%]">Type</th>
-                <th className="py-2.5 px-3 font-normal text-right w-[12%]">Taille</th>
-                <th className="py-2.5 pl-2 pr-4 font-normal text-right w-[6%]">
+                <th scope="col" className="py-2.5 pl-4 pr-3 font-normal w-[38%]">Nom</th>
+                <th scope="col" className="py-2.5 px-3 font-normal w-[22%]">Modifié le</th>
+                <th scope="col" className="py-2.5 px-3 font-normal w-[22%]">Type</th>
+                <th scope="col" className="py-2.5 px-3 font-normal text-right w-[12%]">Taille</th>
+                <th scope="col" className="py-2.5 pl-2 pr-4 font-normal text-right w-[6%]">
                   <span className="sr-only">Menu</span>
                 </th>
               </tr>
@@ -382,13 +382,27 @@ export function Win11ContextMenuView({
                 <ChevronRight className="h-3.5 w-3.5 text-[#A4A4A4]" aria-hidden="true" />
               </div>
 
-              <div className="flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-1.5 text-[#E8E8E8] whitespace-nowrap">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const prefix =
+                    targetOs === 'windows'
+                      ? 'D:\\Projets Studio\\'
+                      : targetOs === 'macos'
+                        ? '/Users/studio/Projets Studio/'
+                        : '/home/studio/Projets Studio/';
+                  void navigator.clipboard?.writeText(`${prefix}${menuTarget.name}`).catch(() => {});
+                  setMenuTargetId(null);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-1.5 text-left text-[#E8E8E8] hover:bg-[#3A3A3A] whitespace-nowrap"
+              >
                 <span className="flex items-center gap-3">
                   <Terminal className="h-4 w-4 text-[#7CC3FF] shrink-0" aria-hidden="true" />
                   <span>Copier en tant que chemin d&apos;accès</span>
                 </span>
                 <span className="text-[11px] text-[#A4A4A4]">Ctrl+Maj+C</span>
-              </div>
+              </button>
 
               <div className="flex w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-[#E8E8E8] whitespace-nowrap">
                 <span className="flex items-center gap-3">

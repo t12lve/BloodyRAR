@@ -39,3 +39,19 @@ test "Generation de commande pour bloodyrar_shell.dll" {
     )
     assert cmd == "\"C:\\Program Files\\BloodyRAR\\bloodyrar.exe\" --extract-to-folder \"D:\\Projets\\Calques Paysage 2X.zip\""
 }
+
+test "Detection insensible a la casse et exports C-ABI cdylib" {
+    assert is_archive_name("Backup_2026.TAR.GZ")
+    assert strip_archive_ext("Backup_2026.TAR.GZ") == "Backup_2026"
+    assert strip_archive_ext("Assets.TAR.ZST") == "Assets"
+
+    let zip_bytes = std.bytes.of_str("Calques Paysage 2X.ZIP")
+    assert c_is_archive(zip_bytes) == 1
+    assert c_menu_count(zip_bytes, 0) == 5
+
+    let bad_path = std.bytes.of_str("../../etc/passwd")
+    assert c_validate_entry_path(bad_path) == 0
+    let ok_path = std.bytes.of_str("Calques/ciel.png")
+    assert c_validate_entry_path(ok_path) == 1
+    assert c_crc32(std.bytes.of_str("123456789")) == 0xCBF43926u32
+}

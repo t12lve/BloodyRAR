@@ -11,7 +11,6 @@ import {
   GpuBackend,
   IntegrityTestResult,
   TargetOs,
-  buildContextMenuItems,
   buildRealZipBytes,
   computeCrc32Hex,
   formatBytesFr,
@@ -86,6 +85,16 @@ export default function App() {
     root.setAttribute('data-skin', skin);
   }, [darkMode, skin]);
 
+  useEffect(() => {
+    const titles: Record<ActiveTab, string> = {
+      hero: 'BloodyRAR — Archiveur natif WinRAR en Blood 0.0.19 et GPU',
+      manager: 'Gestionnaire d’archives — BloodyRAR',
+      win11: 'Menu contextuel Windows 11, macOS & Linux — BloodyRAR',
+      blood: 'Code source Blood 0.0.19 — BloodyRAR',
+    };
+    document.title = titles[activeTab];
+  }, [activeTab]);
+
   const handleSelectSkin = (nextSkin: AppSkin) => {
     setSkin(nextSkin);
     if (nextSkin === 'parchment') {
@@ -104,7 +113,8 @@ export default function App() {
     doc: ArchiveDocument,
     destination: string,
     modeLabel: string,
-    createExplorerFolderName?: string
+    createExplorerFolderName?: string,
+    openExplorerAfter = false
   ) => {
     const totalBytes = Math.max(
       128_000,
@@ -147,6 +157,9 @@ export default function App() {
             `Extraction terminée : le dossier "${createExplorerFolderName}\\" a été créé dans D:\\Projets Studio.`
           );
         }
+        if (openExplorerAfter) {
+          setActiveTab('win11');
+        }
       },
     });
   };
@@ -174,7 +187,7 @@ export default function App() {
     const doc = extractDialogArchive;
     const folderName = opts.createSubfolder ? stripArchiveExtension(doc.name) : undefined;
     setExtractDialogArchive(null);
-    launchExtraction(doc, opts.destination, 'Extraction BloodyRAR', folderName);
+    launchExtraction(doc, opts.destination, 'Extraction BloodyRAR', folderName, opts.openExplorerAfter);
   };
 
   const handleCreateArchive = (opts: CreateArchiveOptions) => {
@@ -194,6 +207,29 @@ export default function App() {
       `Récupération: ${opts.recoveryPercent}%`,
     ].join('\n');
 
+    const manifestBytes = new TextEncoder().encode(manifestText);
+    const levelMap: Record<CreateArchiveOptions['level'], 0 | 1 | 3 | 6 | 7 | 9> = {
+      store: 0,
+      fastest: 1,
+      fast: 3,
+      normal: 6,
+      good: 7,
+      best: 9,
+    };
+    const manifestZip = buildRealZipBytes({ 'manifest_bloodyrar.txt': manifestBytes }, levelMap[opts.level]);
+    const manifestPacked = Math.min(manifestBytes.byteLength, Math.max(48, manifestZip.byteLength - 110));
+
+    const methodLabel =
+      opts.format === '7z'
+        ? 'LZMA2'
+        : opts.format === 'tar.zst'
+          ? 'Zstd (Blood)'
+          : opts.format === 'tar.gz'
+            ? 'Gzip (Blood)'
+            : opts.format === 'tar'
+              ? 'Tar'
+              : 'Deflate (Blood)';
+
     const newArchive: ArchiveDocument = {
       id: `created-${Date.now()}`,
       name: opts.archiveName,
@@ -212,10 +248,10 @@ export default function App() {
           path: 'manifest_bloodyrar.txt',
           name: 'manifest_bloodyrar.txt',
           isDir: false,
-          size: new TextEncoder().encode(manifestText).byteLength,
-          packedSize: 162,
+          size: manifestBytes.byteLength,
+          packedSize: manifestPacked,
           modified: nowStr,
-          method: opts.format === '7z' ? 'LZMA2' : opts.format === 'tar.zst' ? 'Zstd (Blood)' : 'Deflate (Blood)',
+          method: methodLabel,
           crc32: computeCrc32Hex(manifestText),
           encrypted: Boolean(opts.password),
           contentText: manifestText,
@@ -229,7 +265,7 @@ export default function App() {
           size: 1_840_220,
           packedSize: 1_190_400,
           modified: nowStr,
-          method: opts.format === '7z' ? 'LZMA2' : 'Deflate (Blood)',
+          method: methodLabel,
           crc32: 'C48E92A1',
           encrypted: Boolean(opts.password),
           kind: 'image',
@@ -372,20 +408,21 @@ export default function App() {
     }
   };
 
-  // Expose helper check to keep buildContextMenuItems referenced cleanly
-  void buildContextMenuItems;
-
   return (
     <div className="min-h-screen flex flex-col bg-[var(--m3-surface)] text-[var(--m3-on-surface)]">
+      <a href="#main-content" className="skip-link">
+        Aller au contenu principal
+      </a>
+
       {/* Clean 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-1.5 sm:gap-6 lg:gap-8 border-b border-[var(--m3-outline-variant)]/70 bg-[var(--m3-surface-container-low)]/95 backdrop-blur-md px-2.5 sm:px-6">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
           onClick={() => setActiveTab('hero')}
-          className="inline-flex items-center gap-1.5 sm:gap-2 font-display text-sm sm:text-base font-semibold tracking-tight text-[var(--m3-on-surface)] whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 font-display text-sm sm:text-base font-semibold tracking-tight text-[var(--m3-on-surface)] whitespace-nowrap shrink-0"
         >
-          <BloodyRarIcon size={20} />
+          <BloodyRarIcon size={24} />
           <span>BloodyRAR</span>
         </button>
 
@@ -440,7 +477,7 @@ export default function App() {
       </header>
 
       {/* Main Content View */}
-      <main className="flex flex-1 min-h-0 flex-col">
+      <main id="main-content" tabIndex={-1} className="flex flex-1 min-h-0 flex-col focus:outline-none">
         {activeTab === 'hero' && (
           <GitHubHeroPageView
             skin={skin}

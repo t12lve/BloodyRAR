@@ -3,8 +3,9 @@ import { Check, Copy, Download, Droplets } from 'lucide-react';
 import { AppSkin } from '../utils/archiveEngine';
 import { BloodyRarIcon } from './BloodyRarIcon';
 import { BloodLiquidCanvas } from './BloodLiquidCanvas';
+import heroImageSrc from '../assets/images/hero_bloodyrar_obsidian_lacquer_1798013932601.jpg';
 
-const HERO_IMAGE_SRC = '/src/assets/images/hero_bloodyrar_obsidian_lacquer_1798013932601.jpg';
+const REPO_URL = 'https://github.com/t12lve/BloodyRAR';
 
 interface GitHubHeroPageViewProps {
   skin: AppSkin;
@@ -26,17 +27,17 @@ const INSTALL_COMMANDS: Record<
   windows: {
     label: 'Windows 11',
     note: 'Installe BloodyRAR (x64 ou ARM64) et enregistre le menu principal IExplorerCommand via Sparse MSIX.',
-    cmd: 'git clone https://github.com/votre-compte/BloodyRAR && cd BloodyRAR && .\\scripts\\install-win11-shell.ps1 -Arch x64',
+    cmd: 'git clone https://github.com/t12lve/BloodyRAR && cd BloodyRAR\\bloodyrar-blood && .\\scripts\\install-win11-shell.ps1 -Arch x64',
   },
   macos: {
     label: 'macOS ARM64',
     note: 'Compile nativement pour Apple Silicon (Metal) avec l’extension Finder Sync (.appex).',
-    cmd: 'git clone https://github.com/votre-compte/BloodyRAR && cd BloodyRAR && blood build bloodyrar_cli.main --target aarch64-macos -o dist/bloodyrar-macos-arm64',
+    cmd: 'git clone https://github.com/t12lve/BloodyRAR && cd BloodyRAR/bloodyrar-blood && blood load . && blood build bloodyrar_cli.main --release --target aarch64-macos -o dist/bloodyrar-macos-arm64',
   },
   linux: {
     label: 'Linux ARM64 / x64',
-    note: 'Compile avec rendu Vulkan (Wayland ou XCB) et installe le ServiceMenu Dolphin / Nautilus.',
-    cmd: 'git clone https://github.com/votre-compte/BloodyRAR && cd BloodyRAR && ./scripts/build-all-targets.sh',
+    note: 'Vérifie, lint, exécute les 10 tests VM et compile le CLI natif ainsi que libbloodyrar_shell.so (cdylib).',
+    cmd: 'git clone https://github.com/t12lve/BloodyRAR && cd BloodyRAR/bloodyrar-blood && ./scripts/build-all-targets.sh',
   },
 };
 
@@ -222,17 +223,17 @@ export function GitHubHeroPageView({
               <div className="relative w-full min-h-[280px] sm:min-h-[360px] lg:h-full overflow-hidden rounded-2xl border border-[var(--m3-outline-variant)]/70 bg-[var(--m3-surface-container)]">
                 {!heroImgFailed ? (
                   <img
-                    src={HERO_IMAGE_SRC}
+                    src={heroImageSrc}
                     alt="Trois volumes d'archives BloodyRAR en métal obsidienne reliés par un fermoir argent et rubis, posés sur un socle en basalte entouré d'une flaque de laque grenat"
                     width={1376}
                     height={768}
-                    referrerPolicy="no-referrer"
+                    fetchPriority="high"
                     onError={() => setHeroImgFailed(true)}
                     className="h-full w-full object-cover"
                   />
                 ) : (
                   <div className="flex h-full w-full flex-col items-center justify-center bg-[var(--m3-surface-container)] p-8 text-center">
-                    <BloodyRarIcon size={56} />
+                    <BloodyRarIcon size={64} />
                     <div className="mt-4 font-display text-lg font-semibold text-[var(--m3-on-surface)]">
                       BloodyRAR
                     </div>
@@ -255,10 +256,10 @@ export function GitHubHeroPageView({
               </div>
               <div>
                 <div className="font-display text-2xl font-semibold text-[var(--m3-on-surface)]">
-                  9 / 9 tests
+                  10 / 10 tests
                 </div>
                 <div className="mt-1 text-xs text-[var(--m3-on-surface-variant)]">
-                  CRC32, Zip-Slip, Deflate, Zstd
+                  CRC32, Zip-Slip, Zstd, C-ABI
                 </div>
               </div>
               <div>
@@ -466,10 +467,10 @@ export function GitHubHeroPageView({
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-[var(--m3-outline-variant)]/60 text-[var(--m3-on-surface-variant)]">
-                      <th className="py-3 px-4 font-medium">Plateforme</th>
-                      <th className="py-3 px-4 font-medium">Cible Blood</th>
-                      <th className="py-3 px-4 font-medium">GPU</th>
-                      <th className="py-3 px-4 font-medium hidden sm:table-cell">Menu système</th>
+                      <th scope="col" className="py-3 px-4 font-medium">Plateforme</th>
+                      <th scope="col" className="py-3 px-4 font-medium">Cible Blood</th>
+                      <th scope="col" className="py-3 px-4 font-medium">GPU</th>
+                      <th scope="col" className="py-3 px-4 font-medium hidden sm:table-cell">Menu système</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--m3-outline-variant)]/40">
@@ -554,7 +555,7 @@ export function GitHubHeroPageView({
       <footer className="border-t border-[var(--m3-outline-variant)]/60 bg-[var(--m3-surface)]">
         <div className="mx-auto max-w-[1200px] px-4 sm:px-8 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--m3-on-surface-variant)]">
           <div className="inline-flex items-center gap-2 font-display font-semibold text-[var(--m3-on-surface)]">
-            <BloodyRarIcon size={16} />
+            <BloodyRarIcon size={18} />
             <span>BloodyRAR</span>
             <span className="font-sans font-normal text-[var(--m3-on-surface-variant)]">
               (Blood 0.0.19, licence MIT)
@@ -582,13 +583,22 @@ export function GitHubHeroPageView({
             >
               docs/index.html
             </button>
-            <button
-              type="button"
-              onClick={() => onOpenBloodStudio('README.md')}
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noreferrer"
               className="hover:text-[var(--m3-on-surface)] m3-transition"
             >
-              Documentation
-            </button>
+              GitHub
+            </a>
+            <a
+              href={`${REPO_URL}/releases`}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-[var(--m3-on-surface)] m3-transition"
+            >
+              Releases
+            </a>
           </div>
         </div>
       </footer>

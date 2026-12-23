@@ -82,36 +82,39 @@ pub fn platform_spec(platform: TargetPlatform) -> PlatformTargetSpec {
     }
 }
 
-/// Vérifie si le nom de fichier correspond à un format d'archive supporté.
+/// Vérifie si le nom de fichier correspond à un format d'archive supporté (insensible à la casse).
 pub fn is_archive_name(name: str) -> bool {
-    name.ends_with(".zip") || name.ends_with(".ZIP")
-        || name.ends_with(".rar") || name.ends_with(".RAR")
-        || name.ends_with(".7z") || name.ends_with(".7Z")
-        || name.ends_with(".tar.gz") || name.ends_with(".tgz")
-        || name.ends_with(".tar.zst") || name.ends_with(".tzst")
-        || name.ends_with(".tar") || name.ends_with(".gz") || name.ends_with(".zst")
+    let lower = std.text.ascii_lower_str(name)
+    lower.ends_with(".zip")
+        || lower.ends_with(".rar")
+        || lower.ends_with(".7z")
+        || lower.ends_with(".tar.gz") || lower.ends_with(".tgz")
+        || lower.ends_with(".tar.zst") || lower.ends_with(".tzst")
+        || lower.ends_with(".tar") || lower.ends_with(".gz") || lower.ends_with(".zst")
 }
 
 /// Retire l'extension d'archive pour nommer le dossier cible de "Extraire vers \"<Nom>\\\"".
 pub fn strip_archive_ext(name: str) -> str {
-    if name.ends_with(".tar.gz") {
+    let lower = std.text.ascii_lower_str(name)
+    if lower.ends_with(".tar.gz") {
         return name[0..name.len() - 7].clone()
     }
-    if name.ends_with(".tar.zst") {
+    if lower.ends_with(".tar.zst") {
         return name[0..name.len() - 8].clone()
     }
-    if name.ends_with(".zip") || name.ends_with(".ZIP")
-        || name.ends_with(".rar") || name.ends_with(".RAR")
-        || name.ends_with(".tgz") || name.ends_with(".tar")
-        || name.ends_with(".zst")
+    if lower.ends_with(".tzst") {
+        return name[0..name.len() - 5].clone()
+    }
+    if lower.ends_with(".zip")
+        || lower.ends_with(".rar")
+        || lower.ends_with(".tgz")
+        || lower.ends_with(".tar")
+        || lower.ends_with(".zst")
     {
         return name[0..name.len() - 4].clone()
     }
-    if name.ends_with(".7z") || name.ends_with(".7Z") || name.ends_with(".gz") {
+    if lower.ends_with(".7z") || lower.ends_with(".gz") {
         return name[0..name.len() - 3].clone()
-    }
-    if name.ends_with(".tzst") {
-        return name[0..name.len() - 5].clone()
     }
     name.clone()
 }
@@ -190,4 +193,44 @@ pub fn build_launch_command(exe_path: str, target_path: str, verb: ShellVerb) ->
         .AddQuick7z => "--quick-7z"
     }
     "\"${exe_path}\" ${flag} \"${target_path}\""
+}
+
+/// Export C-ABI (cdylib COM Windows 11 / Finder / Nautilus) : indique si le nom UTF-8 est une archive.
+@export("bloodyrar_shell_is_archive")
+pub fn c_is_archive(name_utf8: [u8]) -> u8 {
+    let parsed = try { std.bytes.to_str(name_utf8)? }
+        catch { std.Malformed { .. } => return 0 }
+    if is_archive_name(parsed) { 1 } else { 0 }
+}
+
+/// Export C-ABI : retourne le nombre d'entrées du sous-menu contextuel BloodyRAR pour un élément.
+@export("bloodyrar_shell_menu_count")
+pub fn c_menu_count(name_utf8: [u8], is_dir: u8) -> u32 {
+    let parsed = try { std.bytes.to_str(name_utf8)? }
+        catch { std.Malformed { .. } => return 0 }
+    let entries = build_win11_cascading_menu(parsed, is_dir != 0)
+    entries.len().to_u32()
+}
+
+/// Export C-ABI : vérifie la sécurité Zip-Slip d'un chemin d'entrée UTF-8 (1 = sûr, 0 = rejeté).
+@export("bloodyrar_shell_validate_entry_path")
+pub fn c_validate_entry_path(path_utf8: [u8]) -> u8 {
+    let parsed = try { std.bytes.to_str(path_utf8)? }
+        catch { std.Malformed { .. } => return 0 }
+    try {
+        let _ = bloodyrar_core.sanitize_entry_path(parsed)?
+        1
+    } catch {
+        bloodyrar_core.ArchiveError.UnsafePath { .. } => 0
+        bloodyrar_core.ArchiveError.CrcMismatch { .. } => 0
+        bloodyrar_core.ArchiveError.EmptyArchiveName => 0
+        bloodyrar_core.ArchiveError.CompressionFailed => 0
+        bloodyrar_core.ArchiveError.LockedArchive => 0
+    }
+}
+
+/// Export C-ABI : calcule la somme CRC32 IEEE 802.3 d'un tampon d'octets.
+@export("bloodyrar_shell_crc32")
+pub fn c_crc32(data: [u8]) -> u32 {
+    bloodyrar_core.crc32_of(data)
 }

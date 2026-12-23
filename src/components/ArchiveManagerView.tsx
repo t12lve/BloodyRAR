@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Folder,
   FileCode2,
@@ -103,8 +103,15 @@ export function ArchiveManagerView({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [previewEntryId, setPreviewEntryId] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<'content' | 'hex'>('content');
-  const [formatFilter, setFormatFilter] = useState<'all' | 'zip' | '7z' | 'rar'>('all');
+  const [formatFilter, setFormatFilter] = useState<'all' | 'zip' | '7z' | 'rar' | 'tar'>('all');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setCurrentFolder('');
+    setSelectedIds([]);
+    setPreviewEntryId(null);
+    setSearchQuery('');
+  }, [activeArchiveId]);
 
   const activeArchive = useMemo(
     () => archives.find((a) => a.id === activeArchiveId) ?? archives[0],
@@ -113,6 +120,9 @@ export function ArchiveManagerView({
 
   const filteredArchives = useMemo(() => {
     if (formatFilter === 'all') return archives;
+    if (formatFilter === 'tar') {
+      return archives.filter((a) => a.format === 'tar' || a.format === 'tar.gz' || a.format === 'tar.zst');
+    }
     return archives.filter((a) => a.format === formatFilter);
   }, [archives, formatFilter]);
 
@@ -131,6 +141,10 @@ export function ArchiveManagerView({
   );
   const totalPacked = useMemo(
     () => activeArchive?.entries.reduce((acc, e) => acc + (e.isDir ? 0 : e.packedSize), 0) ?? 0,
+    [activeArchive]
+  );
+  const totalFileCount = useMemo(
+    () => activeArchive?.entries.filter((e) => !e.isDir).length ?? 0,
     [activeArchive]
   );
 
@@ -215,16 +229,16 @@ export function ArchiveManagerView({
             <div
               role="tablist"
               aria-label="Filtrer par format"
-              className="grid grid-cols-4 gap-1 rounded-lg bg-[var(--m3-surface-container)] p-1"
+              className="grid grid-cols-5 gap-1 rounded-lg bg-[var(--m3-surface-container)] p-1"
             >
-              {(['all', 'zip', '7z', 'rar'] as const).map((fmt) => (
+              {(['all', 'zip', '7z', 'rar', 'tar'] as const).map((fmt) => (
                 <button
                   key={fmt}
                   type="button"
                   role="tab"
                   aria-selected={formatFilter === fmt}
                   onClick={() => setFormatFilter(fmt)}
-                  className={`rounded-md py-1 text-xs font-medium m3-transition ${
+                  className={`rounded-md py-1 text-[11px] font-medium m3-transition ${
                     formatFilter === fmt
                       ? 'bg-[var(--m3-surface-container-highest)] text-[var(--m3-on-surface)]'
                       : 'text-[var(--m3-on-surface-variant)] hover:text-[var(--m3-on-surface)]'
@@ -504,7 +518,7 @@ export function ArchiveManagerView({
         {activeArchive && (
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--m3-outline-variant)]/40 bg-[var(--m3-surface-container-low)]/40 px-4 sm:px-5 py-2 text-xs text-[var(--m3-on-surface-variant)] tabular-nums">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span>{activeArchive.entries.length} fichiers</span>
+              <span>{totalFileCount} fichier{totalFileCount > 1 ? 's' : ''}</span>
               <span className="font-medium text-[var(--m3-on-surface)]">
                 {formatBytesFr(totalPacked)} sur {formatBytesFr(totalUnpacked)} (-{savedRatio} %)
               </span>
@@ -527,16 +541,16 @@ export function ArchiveManagerView({
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-[var(--m3-outline-variant)]/60 text-[var(--m3-on-surface-variant)]">
-                  <th className="w-10 py-2.5 pl-4 sm:pl-5 pr-2 font-medium">
+                  <th scope="col" className="w-10 py-2.5 pl-4 sm:pl-5 pr-2 font-medium">
                     <span className="sr-only">Sélection</span>
                   </th>
-                  <th className="py-2.5 px-3 font-medium">Nom</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Taille</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Compressé</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Gain</th>
-                  <th className="py-2.5 px-3 font-medium hidden md:table-cell">Méthode</th>
-                  <th className="py-2.5 px-3 font-medium hidden sm:table-cell">CRC32</th>
-                  <th className="py-2.5 pl-3 pr-4 sm:pr-5 font-medium text-right hidden lg:table-cell">
+                  <th scope="col" className="py-2.5 px-3 font-medium">Nom</th>
+                  <th scope="col" className="py-2.5 px-3 font-medium text-right">Taille</th>
+                  <th scope="col" className="py-2.5 px-3 font-medium text-right">Compressé</th>
+                  <th scope="col" className="py-2.5 px-3 font-medium text-right">Gain</th>
+                  <th scope="col" className="py-2.5 px-3 font-medium hidden md:table-cell">Méthode</th>
+                  <th scope="col" className="py-2.5 px-3 font-medium hidden sm:table-cell">CRC32</th>
+                  <th scope="col" className="py-2.5 pl-3 pr-4 sm:pr-5 font-medium text-right hidden lg:table-cell">
                     Modifié
                   </th>
                 </tr>
@@ -546,9 +560,11 @@ export function ArchiveManagerView({
                   <tr>
                     <td colSpan={8} className="px-5 py-12 text-center">
                       <p className="text-sm text-[var(--m3-on-surface-variant)]">
-                        Aucun fichier ne correspond à « {searchQuery} ».
+                        {searchQuery.trim()
+                          ? `Aucun fichier ne correspond à « ${searchQuery.trim()} ».`
+                          : 'Cette archive ne contient aucun fichier dans ce dossier.'}
                       </p>
-                      {searchQuery && (
+                      {searchQuery.trim() && (
                         <button
                           type="button"
                           onClick={() => setSearchQuery('')}

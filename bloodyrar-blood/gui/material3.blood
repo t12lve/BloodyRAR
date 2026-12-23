@@ -1,15 +1,15 @@
 namespace bloodyrar_gui
 
-/// Palettes Material Design 3 dynamiques pour BloodyRAR (rendu GPU natif DirectX 12 / Metal / Vulkan).
+/// Palettes tonales Dracula / Obsidienne / Parchemin pour BloodyRAR (rendu GPU DirectX 12 / Metal / Vulkan).
 @derive(Copy, Eq, Show)
-pub enum M3Seed {
-    Copper,
-    Cobalt,
-    Sage,
+pub enum BloodySkin {
+    Dracula,
+    Obsidian,
+    Parchment,
 }
 
 @derive(Copy, Eq)
-pub struct M3Palette {
+pub struct TonalPalette {
     pub surface: u32,
     pub surface_container_low: u32,
     pub surface_container: u32,
@@ -23,46 +23,46 @@ pub struct M3Palette {
     pub on_primary_container: u32,
 }
 
-pub fn m3_dark_palette(seed: M3Seed) -> M3Palette {
-    match seed {
-        .Copper => M3Palette {
-            surface: 0x111318FF,
-            surface_container_low: 0x191C22FF,
-            surface_container: 0x1D2027FF,
-            surface_container_high: 0x272B33FF,
-            on_surface: 0xE2E2E9FF,
-            on_surface_variant: 0xC4C6D0FF,
-            outline_variant: 0x3C404AFF,
-            primary: 0xFFB59BFF,
-            on_primary: 0x571D00FF,
-            primary_container: 0x7C2E06FF,
-            on_primary_container: 0xFFDBD0FF,
+pub fn bloody_palette(skin: BloodySkin) -> TonalPalette {
+    match skin {
+        .Dracula => TonalPalette {
+            surface: 0x0B090CFF,
+            surface_container_low: 0x131016FF,
+            surface_container: 0x1A151EFF,
+            surface_container_high: 0x231D29FF,
+            on_surface: 0xF3ECE8FF,
+            on_surface_variant: 0xB3A6AEFF,
+            outline_variant: 0x342B38FF,
+            primary: 0xC8243CFF,
+            on_primary: 0xFFF7F8FF,
+            primary_container: 0x5C101EFF,
+            on_primary_container: 0xFFD8DEFF,
         }
-        .Cobalt => M3Palette {
-            surface: 0x111318FF,
-            surface_container_low: 0x191C22FF,
-            surface_container: 0x1D2027FF,
-            surface_container_high: 0x272B33FF,
-            on_surface: 0xE2E2E9FF,
-            on_surface_variant: 0xC4C6D0FF,
-            outline_variant: 0x3C404AFF,
-            primary: 0xADC6FFFF,
-            on_primary: 0x002E69FF,
-            primary_container: 0x0D4499FF,
-            on_primary_container: 0xD8E2FFFF,
+        .Obsidian => TonalPalette {
+            surface: 0x0C0D10FF,
+            surface_container_low: 0x13151AFF,
+            surface_container: 0x1A1D24FF,
+            surface_container_high: 0x232730FF,
+            on_surface: 0xF3ECE8FF,
+            on_surface_variant: 0xB3A6AEFF,
+            outline_variant: 0x303540FF,
+            primary: 0xA3263CFF,
+            on_primary: 0xFFF7F8FF,
+            primary_container: 0x45131EFF,
+            on_primary_container: 0xF4D6DCFF,
         }
-        .Sage => M3Palette {
-            surface: 0x111318FF,
-            surface_container_low: 0x191C22FF,
-            surface_container: 0x1D2027FF,
-            surface_container_high: 0x272B33FF,
-            on_surface: 0xE2E2E9FF,
-            on_surface_variant: 0xC4C6D0FF,
-            outline_variant: 0x3C404AFF,
-            primary: 0x8BD6B3FF,
-            on_primary: 0x003825FF,
-            primary_container: 0x005138FF,
-            on_primary_container: 0xA7F2CEFF,
+        .Parchment => TonalPalette {
+            surface: 0xFAF6F3FF,
+            surface_container_low: 0xF3EDE9FF,
+            surface_container: 0xEBE3DEFF,
+            surface_container_high: 0xE2D8D2FF,
+            on_surface: 0x1B1519FF,
+            on_surface_variant: 0x584C52FF,
+            outline_variant: 0xD1C4CAFF,
+            primary: 0x821426FF,
+            on_primary: 0xFFF9F7FF,
+            primary_container: 0xF5D8DCFF,
+            on_primary_container: 0x3A0610FF,
         }
     }
 }

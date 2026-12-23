@@ -14,6 +14,8 @@ import {
 function useEscapeClose(active: boolean, onClose: () => void) {
   useEffect(() => {
     if (!active) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -21,7 +23,10 @@ function useEscapeClose(active: boolean, onClose: () => void) {
       }
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
   }, [active, onClose]);
 }
 
@@ -46,12 +51,22 @@ export function ExtractDialog({ archive, onClose, onConfirm }: ExtractDialogProp
   useEffect(() => {
     if (archive) {
       setDestination(`D:\\Projets\\Studio\\${stripArchiveExtension(archive.name)}\\`);
+      setCreateSubfolder(true);
       setPassword('');
       setError('');
     }
   }, [archive]);
 
   if (!archive) return null;
+
+  const handleToggleSubfolder = (checked: boolean) => {
+    setCreateSubfolder(checked);
+    setDestination(
+      checked
+        ? `D:\\Projets\\Studio\\${stripArchiveExtension(archive.name)}\\`
+        : 'D:\\Projets\\Studio\\'
+    );
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,7 +170,7 @@ export function ExtractDialog({ archive, onClose, onConfirm }: ExtractDialogProp
                 <input
                   type="checkbox"
                   checked={createSubfolder}
-                  onChange={(e) => setCreateSubfolder(e.target.checked)}
+                  onChange={(e) => handleToggleSubfolder(e.target.checked)}
                   className="accent-[var(--m3-primary)]"
                 />
                 <span>Créer le sous-dossier de l&apos;archive</span>
@@ -258,7 +273,18 @@ export function CreateArchiveDialog({
 
   useEffect(() => {
     if (open) {
-      setName(`${defaultBaseName}.${format}`);
+      setFormat('zip');
+      setName(`${defaultBaseName}.zip`);
+      setLevel('normal');
+      setPassword('');
+      setEncryptFilenames(false);
+      setSolid(false);
+      setSfx(false);
+      setLockArchive(false);
+      setTestAfterCreate(true);
+      setRecoveryPercent(3);
+      setSplitVolumeMb('');
+      setComment('');
       setError('');
     }
   }, [open, defaultBaseName]);

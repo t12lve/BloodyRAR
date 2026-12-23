@@ -1,6 +1,6 @@
 namespace bloodyrar_core
 
-/// Formats d'archives pris en charge par BloodyRAR (fork Blood de BloodyRAR).
+/// Formats d'archives pris en charge par BloodyRAR (moteur pur Blood 0.0.19).
 @derive(Copy, Eq, Show)
 pub enum ArchiveFormat {
     Zip,
@@ -55,18 +55,17 @@ pub struct CreateOptions {
 fn is_reserved_windows_name(segment: str) -> bool {
     let parts = segment.split(".")
     let base = if parts.len() > 0 { parts[0] } else { segment }
-    base == "CON" || base == "con"
-        || base == "PRN" || base == "prn"
-        || base == "AUX" || base == "aux"
-        || base == "NUL" || base == "nul"
-        || base == "COM1" || base == "com1"
-        || base == "COM2" || base == "com2"
-        || base == "COM3" || base == "com3"
-        || base == "LPT1" || base == "lpt1"
-        || base == "LPT2" || base == "lpt2"
+    let upper = std.text.ascii_upper_str(base)
+    upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL"
+        || upper == "COM1" || upper == "COM2" || upper == "COM3"
+        || upper == "COM4" || upper == "COM5" || upper == "COM6"
+        || upper == "COM7" || upper == "COM8" || upper == "COM9"
+        || upper == "LPT1" || upper == "LPT2" || upper == "LPT3"
+        || upper == "LPT4" || upper == "LPT5" || upper == "LPT6"
+        || upper == "LPT7" || upper == "LPT8" || upper == "LPT9"
 }
 
-/// Protection Zip-Slip inspirée de BloodyRAR-core/src/security.rs :
+/// Protection Zip-Slip native :
 /// interdit "..", lettres de lecteur Windows, chemins UNC, octets NUL et périphériques réservés.
 pub fn sanitize_entry_path(raw: str) -> str fails { ArchiveError } {
     if raw.is_empty() {
@@ -112,6 +111,11 @@ pub fn sanitize_entry_path(raw: str) -> str fails { ArchiveError } {
 /// Calcul CRC32 IEEE 802.3 natif (table SIMD/fast de std.hash).
 pub fn crc32_of(data: [u8]) -> u32 {
     std.hash.crc32(data)
+}
+
+/// Formate une somme CRC32 en chaîne hexadécimale majuscule sur 8 caractères.
+pub fn crc32_hex(data: [u8]) -> str {
+    std.text.fmt_hex_u64_upper(crc32_of(data).to_u64(), 8)
 }
 
 /// Vérifie la somme CRC32 d'une entrée extraite (fonction WinRAR "Tester l'archive").

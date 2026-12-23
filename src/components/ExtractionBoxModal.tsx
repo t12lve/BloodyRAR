@@ -192,15 +192,25 @@ export function ExtractionBoxModal({
             </span>
             <span className="font-mono font-semibold text-[var(--m3-accent-text)]">{progress}%</span>
           </div>
-          <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-[var(--m3-surface-container-highest)]">
+          <div
+            role="progressbar"
+            aria-label="Progression de l'extraction"
+            aria-valuenow={progress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="relative h-2.5 w-full overflow-hidden rounded-full bg-[var(--m3-surface-container-highest)]"
+          >
             <div
-              className={`h-full w-full origin-left rounded-full transition-transform duration-150 ease-out ${
-                liquidEnabled && !paused && !completed
-                  ? 'blood-progress-sheen'
-                  : 'bg-[var(--m3-primary)]'
-              }`}
+              className="relative h-full w-full origin-left overflow-hidden rounded-full bg-[var(--m3-primary)] transition-transform duration-150 ease-out"
               style={{ transform: `scaleX(${progress / 100})` }}
-            />
+            >
+              {liquidEnabled && !paused && !completed && (
+                <span
+                  aria-hidden="true"
+                  className="blood-progress-sheen pointer-events-none absolute inset-y-0 left-0 w-1/2"
+                />
+              )}
+            </div>
           </div>
         </div>
 

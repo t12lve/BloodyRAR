@@ -1,0 +1,103 @@
+name: Release BloodyRAR
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux x64 Blood CLI, cdylib & Bundles
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies & verify web build
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Install Blood 0.0.19 toolchain
+        run: |
+          mkdir -p "$HOME/.blood/bin"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz" -o /tmp/blood.tar.gz
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood"
+          ln -sf "$HOME/.blood/blood" "$HOME/.blood/bin/blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Verify and build native Blood 0.0.19 artifacts
+        working-directory: bloodyrar-blood
+        run: |
+          blood load .
+          blood check
+          blood lint
+          blood test --engine vm --all-reaching
+          mkdir -p dist
+          blood build bloodyrar_cli.main --release -o dist/bloodyrar-linux-x64
+          blood build bloodyrar_shell --release --emit cdylib --emit-header dist/bloodyrar_shell.h -o dist/libbloodyrar_shell-linux-x64.so
+
+      - name: Package release assets
+        run: |
+          mkdir -p release-assets
+          cp bloodyrar-blood/dist/bloodyrar-linux-x64 release-assets/
+          cp bloodyrar-blood/dist/libbloodyrar_shell-linux-x64.so release-assets/
+          cp bloodyrar-blood/dist/bloodyrar_shell.h release-assets/
+          (cd bloodyrar-blood && zip -rq ../release-assets/BloodyRAR-blood-0.0.19.zip . -x ".blood/*" "dist/*")
+          tar -czf release-assets/BloodyRAR-web-dist.tar.gz -C dist .
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux]
+    if: always() && needs.build-linux.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Verify assets and upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          test -n "$TAG_NAME"
+          ls -lh release-assets
+          test "$(find release-assets -type f | wc -l)" -gt 0
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --title "BloodyRAR $TAG_NAME" --generate-notes
+          fi
+          gh release upload "$TAG_NAME" release-assets/* --clobber

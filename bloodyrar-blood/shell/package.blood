@@ -1,6 +1,9 @@
 Package {
     name: "bloodyrar_shell",
     version: "1.0.0",
+    ffi: Ffi {
+        symbols: ["bloodyrar_shell_*"],
+    },
     deps: [
         Dep { name: "bloodyrar_core", source: .Path { path: "../core" } },
     ],

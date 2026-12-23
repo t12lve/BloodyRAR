@@ -5,6 +5,6 @@ coverage/
 .DS_Store
 *.log
 .env*
-!.env.example
+bloodyrar-blood/.blood/
 bloodyrar-blood/.blood-db/
-
+bloodyrar-blood/dist/

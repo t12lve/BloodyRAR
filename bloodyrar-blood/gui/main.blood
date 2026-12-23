@@ -1,6 +1,6 @@
 namespace bloodyrar_gui
 
-/// Interface GPU native Material Design 3 de BloodyRAR en Blood (`pkg/ui` + `ui.app.run`).
+/// Interface GPU native Dracula de BloodyRAR en Blood (`pkg/ui` + `ui.app.run`).
 /// Tourne nativement sur Windows (DX12 x64/ARM64), macOS (Metal Apple Silicon/Intel)
 /// et Linux (Vulkan Wayland/XCB x64/ARM64) sans WebView2 ni GC.
 
@@ -11,12 +11,12 @@ pub enum Msg {
     TestArchive,
     TogglePause,
     ToggleLock,
-    SwitchSeed(M3Seed),
+    SwitchSkin(BloodySkin),
 }
 
 pub struct AppState {
     pub archive_name: str = "Calques Paysage 2X.zip",
-    pub seed: M3Seed = .Copper,
+    pub skin: BloodySkin = .Dracula,
     pub locked: bool = false,
     pub paused: bool = false,
     pub progress: f32 = 0.0,
@@ -24,7 +24,7 @@ pub struct AppState {
 }
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let pal = m3_dark_palette(s.seed)
+    let pal = bloody_palette(s.skin)
     let surface = v.style(ui.Style { bg: pal.surface, pad: ui.Insets.all(20.0) })
     let card = v.style(ui.Style {
         bg: pal.surface_container,
@@ -55,10 +55,10 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         v.col("status_card", ui.Box { gap: 8.0, style: card }) { mut v =>
             v.text("status_line", s.status, ui.Style { color: pal.on_surface })
             ui.kit.divider_h(mut v, "sep", .Dark)
-            v.row("seeds", ui.Box { gap: 8.0 }) { mut v =>
-                ui.kit.button(mut v, "seed_copper", "Cuivre", card, .Dark, .SwitchSeed(.Copper))
-                ui.kit.button(mut v, "seed_cobalt", "Cobalt", card, .Dark, .SwitchSeed(.Cobalt))
-                ui.kit.button(mut v, "seed_sage", "Sauge", card, .Dark, .SwitchSeed(.Sage))
+            v.row("skins", ui.Box { gap: 8.0 }) { mut v =>
+                ui.kit.button(mut v, "skin_dracula", "Dracula", card, .Dark, .SwitchSkin(.Dracula))
+                ui.kit.button(mut v, "skin_obsidian", "Obsidienne", card, .Dark, .SwitchSkin(.Obsidian))
+                ui.kit.button(mut v, "skin_parchment", "Parchemin", card, .Dark, .SwitchSkin(.Parchment))
             }
         }
     }
@@ -80,12 +80,12 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         }
         .TogglePause => s.paused = !s.paused
         .ToggleLock => s.locked = !s.locked
-        .SwitchSeed(next_seed) => s.seed = next_seed
+        .SwitchSkin(next_skin) => s.skin = next_skin
     }
 }
 
 pub fn main() -> u8 {
     provide { ui.WindowHost } {
-        ui.app.run("BloodyRAR — Material Design 3 (Blood GPU)", 1080.0, 680.0, AppState {}, draw, on)
+        ui.app.run("BloodyRAR — Skin Dracula (Blood GPU)", 1080.0, 680.0, AppState {}, draw, on)
     }
 }
