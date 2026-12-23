@@ -1,4 +1,4 @@
-; BloodyRAR 2.0.1 — Pure Native Windows x64 Setup Installer (NSIS, Zero-Tauri / Zero-WebView)
+﻿; BloodyRAR 2.0.2 — Pure Native Windows x64 Setup Installer (NSIS, Zero-Tauri / Zero-WebView)
 ; Installs BloodyRAR.exe (Native GPU App), bloodyrar-cli.exe (Blood 0.0.19), bloodyrar_shell.dll (Win11 COM),
 ; BloodyRAR_Shell.msix (Win11 Primary Context Menu) + Native Classic Explorer Context Menu + Associations + Auto-Updater.
 
@@ -8,17 +8,18 @@ Unicode true
 
 !define APP_NAME "BloodyRAR"
 !ifndef APP_VERSION
-  !define APP_VERSION "2.0.1"
+  !define APP_VERSION "2.0.2"
 !endif
 !define APP_PUBLISHER "t12lve / BloodyRAR"
 !define APP_URL "https://github.com/t12lve/BloodyRAR"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BloodyRAR"
 !define CMDSTORE_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell"
+; PowerShell 64 bits (l'installeur NSIS est un processus 32 bits).
+!define POWERSHELL '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"'
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "BloodyRAR-${APP_VERSION}-windows-x64-setup.exe"
 InstallDir "$PROGRAMFILES64\BloodyRAR"
-InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
@@ -40,6 +41,34 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "French"
 !insertmacro MUI_LANGUAGE "English"
 
+; Explorer (dllhost.exe) garde la DLL chargée : impossible de l'écraser ou de la supprimer,
+; mais on peut la renommer. Nom unique : un .old précédent peut être encore verrouillé, et une
+; suppression différée au redémarrage ne doit jamais viser le nom de la DLL réinstallée.
+!macro ReleaseShellDll
+  ${If} ${FileExists} "$INSTDIR\bloodyrar_shell.dll"
+    GetTempFileName $0 "$INSTDIR"
+    Delete $0
+    ClearErrors
+    Rename "$INSTDIR\bloodyrar_shell.dll" $0
+    ${IfNot} ${Errors}
+      Delete /REBOOTOK $0
+    ${EndIf}
+    ClearErrors
+    SetRebootFlag false
+  ${EndIf}
+!macroend
+
+; InstallDirRegKey lirait la vue 32 bits du registre : un dossier personnalisé serait oublié.
+Function .onInit
+  SetRegView 64
+  ${If} $INSTDIR == "$PROGRAMFILES64\BloodyRAR"
+    ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+    ${If} $0 != ""
+      StrCpy $INSTDIR $0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Section "BloodyRAR (Application Native GPU + Menu Contextuel Windows 11)" SecMain
   SectionIn RO
   SetRegView 64
@@ -49,6 +78,9 @@ Section "BloodyRAR (Application Native GPU + Menu Contextuel Windows 11)" SecMai
   nsExec::ExecToStack /TIMEOUT=5000 'taskkill /IM BloodyRAR.exe /F'
   Pop $0
   Pop $1
+  Sleep 500
+
+  !insertmacro ReleaseShellDll
 
   ; Core native binaries & Windows 11 COM Shell Extension
   File "BloodyRAR.exe"
@@ -137,7 +169,7 @@ Section "BloodyRAR (Application Native GPU + Menu Contextuel Windows 11)" SecMai
 
   ; 2. Register Windows 11 Primary Context Menu (Sparse MSIX + IExplorerCommand) with -InputFormat None & hard timeout
   DetailPrint "Enregistrement du menu principal Windows 11 (Sparse MSIX)..."
-  nsExec::ExecToLog /TIMEOUT=30000 'powershell.exe -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly'
+  nsExec::ExecToLog /TIMEOUT=30000 '${POWERSHELL} -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly'
   Pop $0
 
   ; Notify Windows Shell immediately
@@ -151,7 +183,7 @@ Section "Uninstall"
   Pop $1
 
   ; Unregister Windows 11 Sparse MSIX with hard timeout
-  nsExec::ExecToLog /TIMEOUT=15000 'powershell.exe -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly -Uninstall'
+  nsExec::ExecToLog /TIMEOUT=30000 '${POWERSHELL} -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly -Uninstall'
   Pop $0
 
   ; Clean Classic Context Menu & File Associations natively in NSIS
@@ -159,6 +191,9 @@ Section "Uninstall"
   DeleteRegKey HKLM "Software\Classes\Directory\shell\BloodyRAR"
   DeleteRegKey HKLM "Software\Classes\Directory\Background\shell\BloodyRAR"
   DeleteRegKey HKLM "Software\Classes\BloodyRAR.Archive"
+  ; Menu de secours écrit par l'application (bouton "Enregistrer le menu" sans le script).
+  DeleteRegKey HKCU "Software\Classes\*\shell\BloodyRAR"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BloodyRAR"
   DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.Open"
   DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractDialog"
   DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractFolder"
@@ -180,7 +215,8 @@ Section "Uninstall"
 
   Delete "$INSTDIR\BloodyRAR.exe"
   Delete "$INSTDIR\bloodyrar-cli.exe"
-  Delete "$INSTDIR\bloodyrar_shell.dll"
+  !insertmacro ReleaseShellDll
+  Delete "$INSTDIR\bloodyrar_shell.dll.old"
   Delete "$INSTDIR\BloodyRAR_Shell.msix"
   Delete "$INSTDIR\BloodyRAR_Shell.cer"
   Delete "$INSTDIR\register-windows-shell.ps1"
@@ -188,7 +224,8 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
+  RMDir /REBOOTOK "$INSTDIR"
+  SetRebootFlag false
 
   DeleteRegKey HKLM "${UNINST_KEY}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

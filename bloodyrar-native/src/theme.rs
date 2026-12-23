@@ -124,6 +124,7 @@ pub fn apply_skin(ctx: &egui::Context, skin: BloodySkin) {
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.2, p.text);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
 
+    visuals.widgets.open = visuals.widgets.hovered;
     visuals.widgets.active.bg_fill = p.primary;
     visuals.widgets.active.weak_bg_fill = p.primary;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.primary_hover);

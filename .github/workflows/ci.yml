@@ -291,3 +291,216 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "--version failed" }
           $crcOut = (& $outExe --crc32 123456789).Trim()
           if ($crcOut -ne "CRC32=CBF43926") { throw "CRC32 mismatch: $crcOut" }
+
+  windows-gui-smoke:
+    name: Windows x64 Real GUI Launch Smoke Test
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            bloodyrar-native/target/
+          key: native-gui-win-${{ hashFiles('bloodyrar-native/Cargo.toml', 'bloodyrar-native/Cargo.lock') }}
+          restore-keys: |
+            native-gui-win-
+            native-ci-win-
+
+      - name: Ensure Rust meets the crate's rust-version
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $need = [version]((Select-String -Path bloodyrar-native\Cargo.toml -Pattern '^rust-version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value)
+          $have = [version]([regex]::Match((rustc --version), '\d+\.\d+\.\d+').Value)
+          if ($have -lt $need) {
+            rustup update stable
+            if ($LASTEXITCODE -ne 0) { throw "rustup update failed" }
+            rustup default stable
+          }
+          rustc --version
+          cargo --version
+
+      - name: Test & build release
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --manifest-path bloodyrar-native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
+          cargo build --release --manifest-path bloodyrar-native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
+
+      - name: Upload release executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: bloodyrar-windows-x64-exe
+          path: bloodyrar-native/target/release/BloodyRAR.exe
+          if-no-files-found: error
+
+      - name: Launch the real app in every mode
+        timeout-minutes: 12
+        run: |
+
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class BrWin {
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            static extern int GetClassName(IntPtr h, StringBuilder s, int max);
+            public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+          }
+          "@
+
+          $exe = (Resolve-Path "bloodyrar-native\target\release\BloodyRAR.exe").Path
+          $out = Join-Path $env:RUNNER_TEMP "gui-smoke"
+          $work = Join-Path $env:RUNNER_TEMP "Essais GUI été à côté"
+          New-Item -ItemType Directory -Force -Path $out, $work | Out-Null
+          $crashLog = Join-Path $env:TEMP "BloodyRAR-crash.log"
+          Remove-Item -LiteralPath $crashLog -Force -ErrorAction SilentlyContinue
+          $baseline = @(Get-Process -Name BloodyRAR -ErrorAction SilentlyContinue | ForEach-Object Id)
+
+          function Get-TestProcesses {
+            @(Get-Process -Name BloodyRAR -ErrorAction SilentlyContinue | Where-Object { $baseline -notcontains $_.Id -and $_.Path -eq $exe })
+          }
+
+          function Save-Screenshot([string]$path) {
+            try {
+              $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+            } catch {
+              Write-Host "::warning::Screenshot failed for ${path}: $_"
+            }
+          }
+
+          $content = [ordered]@{
+            "Rapport été 2026.txt" = "Première ligne accentuée : éàçù`n" * 50
+            "Données à côté.txt"   = "BloodyRAR smoke test`n" * 200
+          }
+          function New-SourceFiles([string]$dir) {
+            foreach ($name in $content.Keys) {
+              [System.IO.File]::WriteAllText((Join-Path $dir $name), $content[$name])
+            }
+          }
+          function Assert-Content([string]$dir) {
+            foreach ($name in $content.Keys) {
+              $f = Join-Path $dir $name
+              if (-not (Test-Path -LiteralPath $f)) { throw "Missing output file: $f" }
+              if ([System.IO.File]::ReadAllText($f) -cne $content[$name]) { throw "Wrong content: $f" }
+            }
+          }
+
+          $scenarios = "add-dialog-one", "add-dialog-many", "extract-dialog", "open", "no-argument", "quick-zip", "extract-here", "extract-to-folder", "test"
+          $failures = @()
+          foreach ($renderer in "auto", "wgpu") {
+            foreach ($scenario in $scenarios) {
+              $id = "$renderer-$scenario"
+              Write-Host "::group::$id"
+              try {
+                $dir = Join-Path $work "Cas $id"
+                $src = Join-Path $dir "Sources à compresser"
+                New-Item -ItemType Directory -Force -Path $src | Out-Null
+                New-SourceFiles $src
+                $files = @($content.Keys | ForEach-Object { Join-Path $src $_ })
+                $archive = Join-Path $dir "Archive été à tester.zip"
+                Compress-Archive -LiteralPath $files -DestinationPath $archive
+
+                $appArgs = @(switch ($scenario) {
+                  "add-dialog-one"    { "--add-dialog"; $files[0] }
+                  "add-dialog-many"   { "--add-dialog"; $files }
+                  "extract-dialog"    { "--extract-dialog"; $archive }
+                  "open"              { "--open"; $archive }
+                  "no-argument"       { }
+                  "quick-zip"         { "--quick-zip"; $files }
+                  "extract-here"      { "--extract-here"; $archive }
+                  "extract-to-folder" { "--extract-to-folder"; $archive }
+                  "test"              { "--test"; $archive }
+                })
+
+                $psi = [System.Diagnostics.ProcessStartInfo]::new($exe)
+                $psi.UseShellExecute = $false
+                foreach ($a in $appArgs) { $psi.ArgumentList.Add($a) }
+                [void]$psi.Environment.Remove("BLOODYRAR_RENDERER")
+                if ($renderer -eq "wgpu") { $psi.Environment["BLOODYRAR_RENDERER"] = "wgpu" }
+                $first = [System.Diagnostics.Process]::Start($psi)
+                Start-Sleep -Seconds 12
+                Save-Screenshot (Join-Path $out "$id.png")
+
+                $live = @(Get-TestProcesses)
+                if ($live.Count -ne 1) {
+                  $code = if ($first.HasExited) { $first.ExitCode } else { "still running" }
+                  throw "Expected one live BloodyRAR process after 12 s, found $($live.Count) (first process exit code: $code)"
+                }
+                $p = $live[0]
+                $null = $p.Handle  # keeps the exit code readable
+                $how = if ($p.Id -eq $first.Id) { "direct" } else { "relaunched (automatic Direct3D fallback)" }
+                Write-Host "PID $($p.Id), $how, title '$($p.MainWindowTitle)'"
+                if ($renderer -eq "wgpu" -and $p.Id -ne $first.Id) { throw "Process relaunched although BLOODYRAR_RENDERER=wgpu was set" }
+                if (-not $p.Responding) { throw "Window is not responding" }
+                if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw "No main window" }
+                # "#32770" is a message box: the app's "display could not start" error, not the app.
+                $class = [BrWin]::ClassOf($p.MainWindowHandle)
+                if ($class -eq "#32770") { throw "Main window is an error dialog" }
+
+                if (-not $p.CloseMainWindow()) { throw "CloseMainWindow failed" }
+                if (-not $p.WaitForExit(10000)) { throw "Process did not exit within 10 s after closing the window" }
+                if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+
+                switch ($scenario) {
+                  "quick-zip" {
+                    $zip = Join-Path $src "Rapport été 2026.zip"
+                    if (-not (Test-Path -LiteralPath $zip)) { throw "Quick zip not created: $zip" }
+                    $check = Join-Path $dir "verification"
+                    Expand-Archive -LiteralPath $zip -DestinationPath $check
+                    Assert-Content $check
+                  }
+                  "extract-here"      { Assert-Content $dir }
+                  "extract-to-folder" { Assert-Content (Join-Path $dir "Archive été à tester") }
+                }
+                Write-Host "PASS $id"
+              } catch {
+                Write-Host "::error::${id}: $_"
+                $failures += "${id}: $_"
+              } finally {
+                foreach ($left in Get-TestProcesses) {
+                  Stop-Process -Id $left.Id -Force -ErrorAction SilentlyContinue
+                  $null = $left.WaitForExit(5000)
+                }
+                if (Test-Path -LiteralPath $crashLog) {
+                  Write-Host "----- BloodyRAR-crash.log ($id) -----"
+                  Get-Content -LiteralPath $crashLog | Write-Host
+                  Move-Item -LiteralPath $crashLog -Destination (Join-Path $out "$id-crash.log") -Force
+                  $failures += "${id}: crash log written"
+                }
+                Get-ChildItem -LiteralPath (Join-Path $work "Cas $id") -Recurse -ErrorAction SilentlyContinue |
+                  ForEach-Object FullName | Out-File (Join-Path $out "$id-files.txt")
+                Write-Host "::endgroup::"
+              }
+            }
+          }
+          $summary = if ($failures) { $failures } else { "All GUI smoke scenarios passed." }
+          $summary | Out-File (Join-Path $out "summary.txt")
+          if ($failures) { throw "GUI smoke test failed:`n$($failures -join "`n")" }
+          Write-Host $summary
+
+      - name: Upload screenshots & logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-smoke-screenshots
+          path: ${{ runner.temp }}/gui-smoke
+          if-no-files-found: warn

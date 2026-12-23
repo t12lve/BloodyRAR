@@ -1,4 +1,4 @@
-# BloodyRAR 2.0.1 — Enregistrement du menu contextuel Windows 11 (principal) + menu classique
+﻿# BloodyRAR 2.0.2 — Enregistrement du menu contextuel Windows 11 (principal) + menu classique
 # Enregistre :
 #  1. Le menu contextuel principal Windows 11 (Sparse MSIX + IExplorerCommand COM DLL)
 #  2. Le menu contextuel classique (HKLM CommandStore + * + Directory + Background)
@@ -49,6 +49,15 @@ if ($Uninstall) {
     try {
         Get-AppxPackage -Name "BloodyRAR.Shell" -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue
     } catch {}
+
+    # Retire les certificats auto-signés ajoutés à l'installation (un par version installée).
+    foreach ($store in @("Cert:\LocalMachine\Root", "Cert:\LocalMachine\TrustedPeople")) {
+        try {
+            Get-ChildItem -Path $store -ErrorAction Stop |
+                Where-Object { $_.Subject -eq "CN=BloodyRAR" } |
+                Remove-Item -ErrorAction SilentlyContinue
+        } catch {}
+    }
 
     if (-not $MsixOnly) {
         # Use .NET Registry API directly for literal "*" key (never use PowerShell -Path with "\*", which globs all 15,000+ HKLM:\Software\Classes subkeys!)

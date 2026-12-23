@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "windows"))]
 use std::path::PathBuf;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -7,13 +8,20 @@ use std::process::Command;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ShellIntegrationStatus {
     pub classic_menu_installed: bool,
     pub modern_menu_installed: bool,
     pub details: String,
 }
 
+/// Le chemin est inséré dans une chaîne PowerShell entre apostrophes.
+#[cfg(target_os = "windows")]
+fn ps_quote(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\'', "''")
+}
+
+/// Lent sous Windows (PowerShell) : à n'appeler que depuis un thread secondaire.
 pub fn inspect_shell_integration() -> ShellIntegrationStatus {
     #[cfg(target_os = "windows")]
     {
@@ -121,8 +129,8 @@ pub fn register_shell_integration() -> Result<String, String> {
                     "-Command",
                     &format!(
                         "$ProgressPreference='SilentlyContinue'; Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\" -InstallDir \"{}\"'",
-                        ps_script.display(),
-                        dir.display()
+                        ps_quote(&ps_script),
+                        ps_quote(dir)
                     ),
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
@@ -135,31 +143,41 @@ pub fn register_shell_integration() -> Result<String, String> {
         // Fallback HKCU immediate registration without UAC
         let exe_s = exe.display().to_string();
         let icon_val = format!("{exe_s},0");
-        let cmds: &[(&str, &str, &str)] = &[
-            (r"HKCU\Software\Classes\*\shell\BloodyRAR", "MUIVerb", "BloodyRAR"),
-            (r"HKCU\Software\Classes\*\shell\BloodyRAR", "Icon", &icon_val),
-            (r"HKCU\Software\Classes\*\shell\BloodyRAR", "SubCommands", ""),
-        ];
-        for (k, n, v) in cmds {
+        let add = |key: &str, args: &[&str]| {
             let _ = Command::new("reg")
-                .args(["add", k, "/v", n, "/d", v, "/f"])
+                .args(["add", key])
+                .args(args)
+                .arg("/f")
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
-        }
-        let verbs: &[(&str, &str, String)] = &[
-            ("01_open", "Ouvrir avec BloodyRAR", format!("\"{exe_s}\" --open \"%1\"")),
-            ("02_extract_dialog", "Extraire les fichiers...", format!("\"{exe_s}\" --extract-dialog \"%1\"")),
-            ("03_extract_folder", "Extraire vers un dossier (BloodyRAR)", format!("\"{exe_s}\" --extract-to-folder \"%1\"")),
-            ("04_extract_here", "Extraire ici (BloodyRAR)", format!("\"{exe_s}\" --extract-here \"%1\"")),
-            ("05_test", "Tester l'archive (BloodyRAR)", format!("\"{exe_s}\" --test \"%1\"")),
-            ("06_quick_zip", "Compresser en .zip (BloodyRAR)", format!("\"{exe_s}\" --quick-zip \"%1\"")),
+        };
+        let archive_verbs = [
+            ("01_open", "Ouvrir avec BloodyRAR", "--open"),
+            ("02_extract_dialog", "Extraire les fichiers...", "--extract-dialog"),
+            ("03_extract_folder", "Extraire vers un dossier", "--extract-to-folder"),
+            ("04_extract_here", "Extraire ici", "--extract-here"),
+            ("05_test", "Tester l'archive", "--test"),
         ];
-        for (sub, label, cmd) in verbs {
-            let key = format!(r"HKCU\Software\Classes\*\shell\BloodyRAR\shell\{sub}");
-            let cmd_key = format!(r"{key}\command");
-            let _ = Command::new("reg").args(["add", &key, "/v", "MUIVerb", "/d", label, "/f"]).creation_flags(CREATE_NO_WINDOW).status();
-            let _ = Command::new("reg").args(["add", &key, "/v", "Icon", "/d", &icon_val, "/f"]).creation_flags(CREATE_NO_WINDOW).status();
-            let _ = Command::new("reg").args(["add", &cmd_key, "/ve", "/d", cmd, "/f"]).creation_flags(CREATE_NO_WINDOW).status();
+        let create_verbs = [
+            ("06_add_dialog", "Ajouter à l'archive...", "--add-dialog"),
+            ("07_quick_zip", "Compresser en .zip", "--quick-zip"),
+        ];
+        for (class, with_archive_verbs) in [("*", true), ("Directory", false)] {
+            let root = format!(r"HKCU\Software\Classes\{class}\shell\BloodyRAR");
+            add(&root, &["/v", "MUIVerb", "/d", "BloodyRAR"]);
+            add(&root, &["/v", "Icon", "/d", &icon_val]);
+            add(&root, &["/v", "SubCommands", "/d", ""]);
+            let shown = archive_verbs
+                .iter()
+                .filter(|_| with_archive_verbs)
+                .chain(create_verbs.iter());
+            for (sub, label, flag) in shown {
+                let key = format!(r"{root}\shell\{sub}");
+                add(&key, &["/v", "MUIVerb", "/d", label]);
+                add(&key, &["/v", "Icon", "/d", &icon_val]);
+                let command = format!("\"{exe_s}\" {flag} \"%1\"");
+                add(&format!(r"{key}\command"), &["/ve", "/d", &command]);
+            }
         }
         Ok("Menu contextuel classique enregistré dans HKCU.".into())
     }
@@ -223,17 +241,19 @@ pub fn unregister_shell_integration() -> Result<String, String> {
                     "-Command",
                     &format!(
                         "$ProgressPreference='SilentlyContinue'; Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\" -InstallDir \"{}\" -Uninstall'",
-                        ps_script.display(),
-                        dir.display()
+                        ps_quote(&ps_script),
+                        ps_quote(dir)
                     ),
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
-        let _ = Command::new("reg")
-            .args(["delete", r"HKCU\Software\Classes\*\shell\BloodyRAR", "/f"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
+        for class in ["*", "Directory"] {
+            let _ = Command::new("reg")
+                .args(["delete", &format!(r"HKCU\Software\Classes\{class}\shell\BloodyRAR"), "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
         Ok("Intégration menu contextuel supprimée.".into())
     }
 

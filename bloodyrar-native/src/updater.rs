@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
@@ -54,6 +55,24 @@ struct GhAsset {
     name: String,
     browser_download_url: String,
     size: u64,
+}
+
+/// Client HTTPS. ureq choisit Rustls par défaut et *panique* s'il n'est pas compilé :
+/// il faut désigner explicitement le TLS du système.
+fn http_agent() -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    ureq::Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .user_agent(format!("BloodyRAR/{CURRENT_VERSION}"))
+        .timeout_connect(Some(std::time::Duration::from_secs(15)))
+        .timeout_recv_response(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .into()
 }
 
 fn parse_semver(v: &str) -> Option<(u64, u64, u64)> {
@@ -130,7 +149,7 @@ fn pick_best_asset<'a>(assets: &'a [GhAsset]) -> Option<&'a GhAsset> {
     }
 }
 
-pub fn spawn_update_check(state: Arc<Mutex<UpdateStatus>>) {
+pub fn spawn_update_check(state: Arc<Mutex<UpdateStatus>>, ctx: egui::Context) {
     if let Ok(mut g) = state.lock() {
         *g = UpdateStatus::Checking;
     }
@@ -143,12 +162,13 @@ pub fn spawn_update_check(state: Arc<Mutex<UpdateStatus>>) {
                 Err(e) => UpdateStatus::Error(e),
             };
         }
+        ctx.request_repaint();
     });
 }
 
 fn check_for_updates_blocking() -> Result<Option<ReleaseUpdateInfo>, String> {
-    let mut resp = ureq::get(GITHUB_LATEST_RELEASE_API)
-        .header("User-Agent", &format!("BloodyRAR/{CURRENT_VERSION}"))
+    let mut resp = http_agent()
+        .get(GITHUB_LATEST_RELEASE_API)
         .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("Vérification impossible : {e}"))?;
@@ -202,6 +222,7 @@ pub fn spawn_download_and_install(
     info: ReleaseUpdateInfo,
     state: Arc<Mutex<UpdateStatus>>,
     should_exit_app: Arc<std::sync::atomic::AtomicBool>,
+    ctx: egui::Context,
 ) {
     if let Ok(mut g) = state.lock() {
         *g = UpdateStatus::Downloading {
@@ -231,6 +252,7 @@ pub fn spawn_download_and_install(
                 }
             }
         }
+        ctx.request_repaint();
     });
 }
 
@@ -238,9 +260,10 @@ fn download_verify_and_launch(
     info: &ReleaseUpdateInfo,
     state: &Arc<Mutex<UpdateStatus>>,
 ) -> Result<(PathBuf, String, bool), String> {
+    let agent = http_agent();
     let expected_sha = if let Some(sha_url) = &info.sha256sums_url {
-        let mut r = ureq::get(sha_url)
-            .header("User-Agent", &format!("BloodyRAR/{CURRENT_VERSION}"))
+        let mut r = agent
+            .get(sha_url)
             .call()
             .map_err(|e| format!("Impossible de télécharger SHA256SUMS.txt : {e}"))?;
         let text = r
@@ -250,14 +273,20 @@ fn download_verify_and_launch(
         parse_expected_sha256(&text, &info.asset_name)
     } else {
         None
-    };
+    }
+    .ok_or_else(|| {
+        format!(
+            "Empreinte SHA-256 de {} introuvable : installation refusée par sécurité.",
+            info.asset_name
+        )
+    })?;
 
     let dest_dir = std::env::temp_dir().join("BloodyRAR-Updates");
     fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
     let dest_path = dest_dir.join(&info.asset_name);
 
-    let mut resp = ureq::get(&info.asset_url)
-        .header("User-Agent", &format!("BloodyRAR/{CURRENT_VERSION}"))
+    let mut resp = agent
+        .get(&info.asset_url)
         .call()
         .map_err(|e| format!("Téléchargement de {} échoué : {e}", info.asset_name))?;
 
@@ -286,14 +315,12 @@ fn download_verify_and_launch(
     drop(out_file);
 
     let actual_sha = format!("{:x}", hasher.finalize());
-    if let Some(expected) = expected_sha {
-        if actual_sha != expected {
-            let _ = fs::remove_file(&dest_path);
-            return Err(format!(
-                "Empreinte SHA-256 invalide pour {} (attendu {expected}, obtenu {actual_sha}). Mise à jour annulée.",
-                info.asset_name
-            ));
-        }
+    if actual_sha != expected_sha {
+        let _ = fs::remove_file(&dest_path);
+        return Err(format!(
+            "Empreinte SHA-256 invalide pour {} (attendu {expected_sha}, obtenu {actual_sha}). Mise à jour annulée.",
+            info.asset_name
+        ));
     }
 
     #[cfg(target_os = "windows")]
@@ -304,8 +331,8 @@ fn download_verify_and_launch(
             .map(|e| e.eq_ignore_ascii_case("exe"))
             .unwrap_or(false)
         {
-            Command::new(&dest_path)
-                .spawn()
+            // Passe par le Shell : lancé directement, un installeur qui exige l'UAC échoue (erreur 740).
+            open::that(&dest_path)
                 .map_err(|e| format!("Lancement de l'installeur échoué : {e}"))?;
             return Ok((
                 dest_path,
@@ -391,5 +418,17 @@ mod tests {
             parse_expected_sha256(txt, "BloodyRAR-2.0.1-windows-x64-setup.exe").as_deref(),
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
         );
+    }
+
+    /// Régression 2.0.1 : la première requête HTTPS paniquait et fermait toute l'application.
+    /// Le port 1 local refuse la connexion ; seule l'absence de panique compte.
+    #[test]
+    fn https_client_has_a_usable_tls_provider() {
+        let config = http_agent();
+        assert_eq!(
+            config.config().tls_config().provider(),
+            ureq::tls::TlsProvider::NativeTls
+        );
+        assert!(config.get("https://127.0.0.1:1/").call().is_err());
     }
 }

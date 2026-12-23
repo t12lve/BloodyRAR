@@ -1,4 +1,4 @@
-// BloodyRAR 2.0.1 — Native Windows 11 File Explorer Primary Context Menu Extension
+// BloodyRAR 2.0.2 — Native Windows 11 File Explorer Primary Context Menu Extension
 // Implements IExplorerCommand + IEnumExplorerCommand + IClassFactory in pure Win32 C++ (zero external CRT DLLs).
 // Registered via Sparse MSIX (windows.fileExplorerContextMenus + windows.comServer) so "BloodyRAR >"
 // appears directly in the Windows 11 primary right-click menu right above "Afficher d'autres options".
@@ -95,12 +95,12 @@ static std::wstring StripArchiveExt(const std::wstring& name) {
     return name;
 }
 
-static std::vector<std::wstring> CollectPaths(IShellItemArray* items) {
+static std::vector<std::wstring> CollectPaths(IShellItemArray* items, DWORD limit = MAXDWORD) {
     std::vector<std::wstring> paths;
     if (!items) return paths;
     DWORD count = 0;
     if (FAILED(items->GetCount(&count)) || count == 0) return paths;
-    for (DWORD i = 0; i < count; ++i) {
+    for (DWORD i = 0; i < count && i < limit; ++i) {
         IShellItem* item = nullptr;
         if (SUCCEEDED(items->GetItemAt(i, &item)) && item) {
             PWSTR raw = nullptr;
@@ -114,15 +114,68 @@ static std::vector<std::wstring> CollectPaths(IShellItemArray* items) {
     return paths;
 }
 
+// Même nom que celui que créera BloodyRAR.exe : "X.zip", puis "X (2).zip" si X.zip existe.
+static std::wstring QuickZipName(const std::wstring& path) {
+    std::wstring leaf = LeafName(path);
+    std::wstring dir = path.substr(0, path.size() - leaf.size());
+    size_t dot = leaf.find_last_of(L'.');
+    std::wstring base = (dot != std::wstring::npos && dot > 0 && !PathIsDirectoryW(path.c_str()))
+        ? leaf.substr(0, dot)
+        : leaf;
+    if (base.empty()) base = L"Archive_BloodyRAR";
+    std::wstring name = base + L".zip";
+    for (int n = 2; n < 100 && GetFileAttributesW((dir + name).c_str()) != INVALID_FILE_ATTRIBUTES; ++n) {
+        name = base + L" (" + std::to_wstring(n) + L").zip";
+    }
+    return name;
+}
+
+// Une ligne de commande Windows est limitée à 32 767 caractères : au-delà, la sélection
+// passe par un fichier UTF-8 (un chemin par ligne) que BloodyRAR.exe lit puis supprime.
+static std::wstring WriteSelectionFile(const std::vector<std::wstring>& paths) {
+    wchar_t dir[MAX_PATH + 1] = {};
+    wchar_t file[MAX_PATH + 1] = {};
+    if (!GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"brr", 0, file)) return L"";
+    std::string utf8;
+    for (const auto& p : paths) {
+        int wide = static_cast<int>(p.size());
+        int len = WideCharToMultiByte(CP_UTF8, 0, p.c_str(), wide, nullptr, 0, nullptr, nullptr);
+        if (len <= 0) continue;
+        size_t start = utf8.size();
+        utf8.resize(start + static_cast<size_t>(len));
+        WideCharToMultiByte(CP_UTF8, 0, p.c_str(), wide, &utf8[start], len, nullptr, nullptr);
+        utf8 += '\n';
+    }
+    HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return L"";
+    DWORD written = 0;
+    BOOL ok = WriteFile(h, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+    CloseHandle(h);
+    if (!ok || written != utf8.size()) {
+        DeleteFileW(file);
+        return L"";
+    }
+    return file;
+}
+
 static void LaunchBloodyRar(const std::wstring& flag, const std::vector<std::wstring>& paths) {
     std::wstring exe = GetBloodyRarExePath();
     std::wstring cmd = L"\"" + exe + L"\"";
     if (!flag.empty()) {
         cmd += L" " + flag;
     }
+    std::wstring args;
+    std::wstring list;
     for (const auto& p : paths) {
-        cmd += L" \"" + p + L"\"";
+        // "D:\" : l'antislash final échapperait le guillemet, il faut le doubler.
+        args += L" \"" + p + (p.back() == L'\\' ? L"\\\"" : L"\"");
     }
+    if (cmd.size() + args.size() > 30000) {
+        list = WriteSelectionFile(paths);
+        if (list.empty()) return;
+        args = L" \"@" + list + L"\"";
+    }
+    cmd += args;
     std::vector<wchar_t> mutableCmd(cmd.begin(), cmd.end());
     mutableCmd.push_back(L'\0');
 
@@ -140,8 +193,12 @@ static void LaunchBloodyRar(const std::wstring& flag, const std::vector<std::wst
             nullptr,
             &si,
             &pi)) {
+        // Sans cela, la fenêtre s'ouvre derrière l'Explorateur.
+        AllowSetForegroundWindow(pi.dwProcessId);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+    } else if (!list.empty()) {
+        DeleteFileW(list.c_str());
     }
 }
 
@@ -193,30 +250,31 @@ public:
         return static_cast<ULONG>(c);
     }
 
-    IFACEMETHODIMP GetTitle(IShellItemArray* items, PWSTR* ppszName) override {
+    // Aucune exception C++ (bad_alloc) ne doit franchir la frontière COM : elle tuerait l'hôte.
+    IFACEMETHODIMP GetTitle(IShellItemArray* items, PWSTR* ppszName) override try {
         if (!ppszName) return E_POINTER;
+        *ppszName = nullptr;
         std::wstring label = title_;
-        auto paths = CollectPaths(items);
+        auto paths = CollectPaths(items, 1);
         if (!paths.empty()) {
-            std::wstring leaf = LeafName(paths[0]);
             if (action_ == SubAction::ExtractToFolder) {
-                std::wstring stem = StripArchiveExt(leaf);
-                label = L"Extraire vers \"" + stem + L"\\\"";
+                label = L"Extraire vers \"" + StripArchiveExt(LeafName(paths[0])) + L"\\\"";
             } else if (action_ == SubAction::QuickZip) {
-                size_t dot = leaf.find_last_of(L'.');
-                std::wstring base = (dot != std::wstring::npos && dot > 0 && !PathIsDirectoryW(paths[0].c_str()))
-                    ? leaf.substr(0, dot)
-                    : leaf;
-                label = L"Ajouter \u00e0 \"" + base + L".zip\"";
+                label = L"Ajouter \u00e0 \"" + QuickZipName(paths[0]) + L"\"";
             }
         }
         return SHStrDupW(label.c_str(), ppszName);
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 
-    IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* ppszIcon) override {
+    IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* ppszIcon) override try {
         if (!ppszIcon) return E_POINTER;
+        *ppszIcon = nullptr;
         std::wstring icon = GetIconSpec();
         return SHStrDupW(icon.c_str(), ppszIcon);
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* ppszInfotip) override {
@@ -230,9 +288,10 @@ public:
         return S_OK;
     }
 
-    IFACEMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* pCmdState) override {
+    IFACEMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* pCmdState) override try {
         if (!pCmdState) return E_POINTER;
-        auto paths = CollectPaths(items);
+        *pCmdState = ECS_HIDDEN;
+        auto paths = CollectPaths(items, 1);
         bool has_selection = !paths.empty();
         bool is_archive = has_selection && IsArchiveFile(paths[0]);
         switch (action_) {
@@ -251,12 +310,15 @@ public:
                 break;
         }
         return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 
-    IFACEMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override {
-        auto paths = CollectPaths(items);
-        LaunchBloodyRar(flag_, paths);
+    IFACEMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override try {
+        LaunchBloodyRar(flag_, CollectPaths(items));
         return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 
     IFACEMETHODIMP GetFlags(EXPCMDFLAGS* pFlags) override {
@@ -333,8 +395,9 @@ public:
         return S_OK;
     }
 
-    IFACEMETHODIMP Clone(IEnumExplorerCommand** ppenum) override {
+    IFACEMETHODIMP Clone(IEnumExplorerCommand** ppenum) override try {
         if (!ppenum) return E_POINTER;
+        *ppenum = nullptr;
         std::vector<IExplorerCommand*> copy;
         copy.reserve(commands_.size());
         for (auto* c : commands_) {
@@ -346,6 +409,8 @@ public:
         cloned->index_ = index_;
         *ppenum = cloned;
         return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 };
 
@@ -387,15 +452,18 @@ public:
         return SHStrDupW(L"BloodyRAR", ppszName);
     }
 
-    IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* ppszIcon) override {
+    IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* ppszIcon) override try {
         if (!ppszIcon) return E_POINTER;
+        *ppszIcon = nullptr;
         std::wstring icon = GetIconSpec();
         return SHStrDupW(icon.c_str(), ppszIcon);
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* ppszInfotip) override {
         if (!ppszInfotip) return E_POINTER;
-        return SHStrDupW(L"BloodyRAR — Extraire ou compresser des archives", ppszInfotip);
+        return SHStrDupW(L"BloodyRAR \u2014 Extraire ou compresser des archives", ppszInfotip);
     }
 
     IFACEMETHODIMP GetCanonicalName(GUID* pguidCommandName) override {
@@ -410,10 +478,11 @@ public:
         return S_OK;
     }
 
-    IFACEMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override {
-        auto paths = CollectPaths(items);
-        LaunchBloodyRar(L"--open", paths);
+    IFACEMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override try {
+        LaunchBloodyRar(L"--open", CollectPaths(items));
         return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 
     IFACEMETHODIMP GetFlags(EXPCMDFLAGS* pFlags) override {
@@ -422,8 +491,9 @@ public:
         return S_OK;
     }
 
-    IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** ppEnum) override {
+    IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** ppEnum) override try {
         if (!ppEnum) return E_POINTER;
+        *ppEnum = nullptr;
         std::vector<IExplorerCommand*> subs;
         subs.push_back(new BloodyRarSubCommand(SubAction::Open, L"Ouvrir avec BloodyRAR", L"--open", GUID_CmdOpen));
         subs.push_back(new BloodyRarSubCommand(SubAction::ExtractDialog, L"Extraire les fichiers...", L"--extract-dialog", GUID_CmdExtractDialog));
@@ -436,6 +506,8 @@ public:
         if (!enumerator) return E_OUTOFMEMORY;
         *ppEnum = enumerator;
         return S_OK;
+    } catch (...) {
+        return E_OUTOFMEMORY;
     }
 };
 

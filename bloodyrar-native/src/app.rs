@@ -1,6 +1,6 @@
 use crate::archive::{
     self, ArchiveEntryInfo, CompressionLevel, CreateFormat, IntegrityReport, ProgressTracker,
-    format_bytes_fr, is_archive_path, strip_archive_ext,
+    default_archive_base, format_bytes_fr, is_archive_path, strip_archive_ext, unique_output_path,
 };
 use crate::shell_integration::{self, ShellIntegrationStatus};
 use crate::theme::{self, BloodySkin, paint_crimson_liquid_bar};
@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 const LOGO_PNG_BYTES: &[u8] = include_bytes!("../../public/bloodyrar-logo.png");
@@ -53,8 +54,7 @@ enum ViewContext {
     Disk(PathBuf),
     Archive {
         path: PathBuf,
-        entries: Vec<ArchiveEntryInfo>,
-        inner_prefix: String,
+        entries: Arc<Vec<ArchiveEntryInfo>>,
     },
 }
 
@@ -64,7 +64,31 @@ enum PreviewTab {
     Hex,
 }
 
+/// Ce qu'il faut pour relancer une tâche avec un autre mot de passe.
+#[derive(Clone)]
+enum JobSpec {
+    Extract {
+        archive: PathBuf,
+        dest: PathBuf,
+        overwrite: bool,
+        open_after: bool,
+    },
+    Test(PathBuf),
+    Create,
+}
+
+/// État de l'intégration système, rempli par un thread secondaire.
+#[derive(Default)]
+struct ShellPanel {
+    status: Option<ShellIntegrationStatus>,
+    feedback: Option<String>,
+    busy: bool,
+}
+
+type ListResult = Result<Vec<ArchiveEntryInfo>, String>;
+
 struct ActiveJob {
+    spec: JobSpec,
     title: String,
     subtitle: String,
     tracker: Arc<ProgressTracker>,
@@ -98,7 +122,7 @@ pub struct BloodyRarApp {
     compact_mode: bool,
 
     view: ViewContext,
-    disk_entries: Vec<DiskEntry>,
+    disk_entries: Arc<Vec<DiskEntry>>,
     path_input: String,
     search_query: String,
     selected_indices: BTreeSet<usize>,
@@ -116,8 +140,17 @@ pub struct BloodyRarApp {
     show_settings_modal: bool,
     new_folder_modal: Option<String>,
 
-    shell_status: ShellIntegrationStatus,
-    shell_feedback: Option<String>,
+    delete_modal: Option<Vec<PathBuf>>,
+
+    ctx: egui::Context,
+    file_dialog: rfd::FileDialog,
+    quick_dirs: Vec<(&'static str, PathBuf)>,
+    drives: Arc<Mutex<Vec<PathBuf>>>,
+    pending_open: Option<(PathBuf, Receiver<ListResult>)>,
+    pending_preview: Option<Receiver<Result<Vec<u8>, String>>>,
+    pending_delete: Option<Receiver<Result<(), String>>>,
+
+    shell_panel: Arc<Mutex<ShellPanel>>,
     toast: Option<(String, bool)>,
 
     update_state: Arc<Mutex<UpdateStatus>>,
@@ -137,7 +170,7 @@ impl BloodyRarApp {
 
         let compact_mode = mode.is_compact();
         if !compact_mode {
-            updater::spawn_update_check(Arc::clone(&update_state));
+            updater::spawn_update_check(Arc::clone(&update_state), cc.egui_ctx.clone());
         }
 
         let mut app = Self {
@@ -146,7 +179,7 @@ impl BloodyRarApp {
             logo_texture,
             compact_mode,
             view: ViewContext::Disk(default_dir.clone()),
-            disk_entries: Vec::new(),
+            disk_entries: Arc::default(),
             path_input: default_dir.display().to_string(),
             search_query: String::new(),
             selected_indices: BTreeSet::new(),
@@ -161,16 +194,40 @@ impl BloodyRarApp {
             integrity_modal: None,
             show_settings_modal: false,
             new_folder_modal: None,
-            shell_status: shell_integration::inspect_shell_integration(),
-            shell_feedback: None,
+            delete_modal: None,
+            ctx: cc.egui_ctx.clone(),
+            file_dialog: rfd::FileDialog::new().set_parent(cc),
+            quick_dirs: [
+                ("Bureau", dirs::desktop_dir()),
+                ("Téléchargements", dirs::download_dir()),
+                ("Accueil", dirs::home_dir()),
+            ]
+            .into_iter()
+            .filter_map(|(label, dir)| Some((label, dir?)))
+            .collect(),
+            drives: Arc::default(),
+            pending_open: None,
+            pending_preview: None,
+            pending_delete: None,
+            shell_panel: Arc::default(),
             toast: None,
             update_state,
             should_exit_for_update,
         };
 
+        if !compact_mode {
+            app.refresh_drives();
+        }
+        // L'Explorateur nous lance en arrière-plan : on demande le premier plan.
+        cc.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::Focus);
+
         match mode {
             LaunchMode::Manager(Some(p)) => {
                 if p.is_file() && is_archive_path(&p) {
+                    if let Some(parent) = p.parent() {
+                        app.navigate_disk(parent.to_path_buf());
+                    }
                     app.open_archive_path(p);
                 } else if p.is_dir() {
                     app.navigate_disk(p);
@@ -184,6 +241,9 @@ impl BloodyRarApp {
                 app.navigate_disk(default_dir);
             }
             LaunchMode::ExtractDialog(arc_path) => {
+                if let Some(parent) = arc_path.parent() {
+                    app.navigate_disk(parent.to_path_buf());
+                }
                 app.open_archive_path(arc_path.clone());
                 app.open_extract_dialog(arc_path);
             }
@@ -217,12 +277,7 @@ impl BloodyRarApp {
                         .parent()
                         .map(Path::to_path_buf)
                         .unwrap_or_else(|| default_dir.clone());
-                    let base = first
-                        .file_stem()
-                        .or_else(|| first.file_name())
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "BloodyRAR_Pack".into());
-                    let out = parent.join(format!("{base}.zip"));
+                    let out = unique_output_path(&parent, &default_archive_base(first), "zip");
                     app.start_create_job(paths, out, CreateFormat::Zip, CompressionLevel::Normal, None);
                 }
             }
@@ -281,7 +336,7 @@ impl BloodyRarApp {
                 });
                 self.path_input = dir.display().to_string();
                 self.view = ViewContext::Disk(dir);
-                self.disk_entries = entries;
+                self.disk_entries = Arc::new(entries);
                 self.selected_indices.clear();
                 self.preview_entry_name = None;
                 self.preview_bytes = None;
@@ -293,30 +348,106 @@ impl BloodyRarApp {
         }
     }
 
+    /// Lit le sommaire dans un thread : un gros .tar.gz doit être décompressé en entier pour être listé.
     fn open_archive_path(&mut self, path: PathBuf) {
-        let pw = if self.archive_password.is_empty() {
-            None
-        } else {
-            Some(self.archive_password.as_str())
-        };
-        match archive::list_archive(&path, pw) {
-            Ok(entries) => {
-                self.path_input = path.display().to_string();
-                self.view = ViewContext::Archive {
-                    path,
-                    entries,
-                    inner_prefix: String::new(),
-                };
-                self.selected_indices.clear();
-                self.preview_entry_name = None;
-                self.preview_bytes = None;
-                self.preview_error = None;
-                self.toast = None;
-            }
-            Err(e) => {
-                self.toast = Some((e, true));
+        let (tx, rx) = mpsc::channel();
+        let (target, pw, ctx) = (path.clone(), self.password(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(guarded(|| archive::list_archive(&target, pw.as_deref())));
+            ctx.request_repaint();
+        });
+        self.toast = Some((format!("Lecture de {}...", path.display()), false));
+        self.pending_open = Some((path, rx));
+    }
+
+    fn password(&self) -> Option<String> {
+        (!self.archive_password.is_empty()).then(|| self.archive_password.clone())
+    }
+
+    /// Récupère les résultats des threads secondaires, sans jamais bloquer l'affichage.
+    fn poll_background(&mut self) {
+        if let Some((path, rx)) = &self.pending_open {
+            if let Some(res) = poll(rx) {
+                let path = path.clone();
+                self.pending_open = None;
+                match res {
+                    Ok(entries) => {
+                        self.path_input = path.display().to_string();
+                        self.view = ViewContext::Archive {
+                            path,
+                            entries: Arc::new(entries),
+                        };
+                        self.selected_indices.clear();
+                        self.close_preview();
+                        self.toast = None;
+                    }
+                    Err(e) => self.toast = Some((e, true)),
+                }
             }
         }
+        if let Some(res) = self.pending_preview.as_ref().and_then(poll) {
+            self.pending_preview = None;
+            match res {
+                Ok(bytes) => self.preview_bytes = Some(bytes),
+                Err(e) => self.preview_error = Some(e),
+            }
+        }
+        if let Some(res) = self.pending_delete.as_ref().and_then(poll) {
+            self.pending_delete = None;
+            self.refresh_current_view();
+            self.toast = Some(match res {
+                Ok(()) => ("Élément(s) placé(s) dans la corbeille.".into(), false),
+                Err(e) => (format!("Suppression impossible : {e}"), true),
+            });
+        }
+    }
+
+    fn close_preview(&mut self) {
+        self.pending_preview = None;
+        self.preview_entry_name = None;
+        self.preview_bytes = None;
+        self.preview_error = None;
+    }
+
+    /// Un lecteur réseau déconnecté peut bloquer plusieurs secondes : jamais sur le thread d'affichage.
+    fn refresh_drives(&self) {
+        #[cfg(target_os = "windows")]
+        {
+            let (drives, ctx) = (Arc::clone(&self.drives), self.ctx.clone());
+            std::thread::spawn(move || {
+                let found = ('C'..='Z')
+                    .map(|l| PathBuf::from(format!("{l}:\\")))
+                    .filter(|d| d.exists())
+                    .collect();
+                if let Ok(mut g) = drives.lock() {
+                    *g = found;
+                }
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    /// Exécute une opération d'intégration système (PowerShell, UAC) hors du thread d'affichage.
+    fn run_shell_task(&self, action: Option<fn() -> Result<String, String>>) {
+        if let Ok(mut g) = self.shell_panel.lock() {
+            if g.busy {
+                return;
+            }
+            g.busy = true;
+        }
+        let (panel, ctx) = (Arc::clone(&self.shell_panel), self.ctx.clone());
+        std::thread::spawn(move || {
+            let feedback = action.map(|f| guarded(f).unwrap_or_else(|e| format!("Erreur : {e}")));
+            let status = guarded(|| Ok(shell_integration::inspect_shell_integration())).ok();
+            if let Ok(mut g) = panel.lock() {
+                g.status = status;
+                if feedback.is_some() {
+                    g.feedback = feedback;
+                }
+                g.busy = false;
+            }
+            ctx.request_repaint();
+        });
     }
 
     fn go_up(&mut self) {
@@ -326,24 +457,8 @@ impl BloodyRarApp {
                     self.navigate_disk(parent.to_path_buf());
                 }
             }
-            ViewContext::Archive {
-                path, inner_prefix, ..
-            } => {
-                if !inner_prefix.is_empty() {
-                    let trimmed = inner_prefix.trim_end_matches('/');
-                    let next_prefix = match trimmed.rfind('/') {
-                        Some(pos) => format!("{}/", &trimmed[..pos]),
-                        None => String::new(),
-                    };
-                    if let ViewContext::Archive {
-                        inner_prefix: ref mut p,
-                        ..
-                    } = self.view
-                    {
-                        *p = next_prefix;
-                    }
-                    self.selected_indices.clear();
-                } else if let Some(parent) = path.parent() {
+            ViewContext::Archive { path, .. } => {
+                if let Some(parent) = path.parent() {
                     self.navigate_disk(parent.to_path_buf());
                 }
             }
@@ -373,21 +488,23 @@ impl BloodyRarApp {
     }
 
     fn open_create_dialog(&mut self, sources: Vec<PathBuf>) {
-        let output_dir = match &self.view {
-            ViewContext::Disk(d) => d.display().to_string(),
-            ViewContext::Archive { path, .. } => path
-                .parent()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| ".".into()),
+        let first = sources.first().cloned().unwrap_or_default();
+        let output_dir = match (first.parent(), &self.view) {
+            (Some(p), _) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            (_, ViewContext::Disk(d)) => d.clone(),
+            (_, ViewContext::Archive { path, .. }) => {
+                path.parent().map(Path::to_path_buf).unwrap_or_default()
+            }
         };
-        let base_name = sources
-            .first()
-            .and_then(|p| p.file_stem().or_else(|| p.file_name()))
+        // Nom libre par défaut, pour ne pas proposer d'écraser une archive (ou la source elle-même).
+        let proposed = unique_output_path(&output_dir, &default_archive_base(&first), "zip");
+        let base_name = proposed
+            .file_stem()
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Archive_BloodyRAR".into());
+            .unwrap_or_default();
         self.create_dialog = Some(CreateDialogState {
             sources,
-            output_dir,
+            output_dir: output_dir.display().to_string(),
             archive_base_name: base_name,
             format: CreateFormat::Zip,
             level: CompressionLevel::Normal,
@@ -402,13 +519,7 @@ impl BloodyRarApp {
         overwrite: bool,
         open_after: bool,
     ) {
-        let tracker = ProgressTracker::new();
-        let tr = Arc::clone(&tracker);
-        let pw = if self.archive_password.is_empty() {
-            None
-        } else {
-            Some(self.archive_password.clone())
-        };
+        let pw = self.password();
         let title = format!(
             "Extraction — {}",
             archive_path
@@ -417,39 +528,60 @@ impl BloodyRarApp {
                 .unwrap_or_default()
         );
         let subtitle = format!("Destination : {}", dest_dir.display());
-        let arc_clone = archive_path.clone();
-        let dest_clone = dest_dir.clone();
+        let spec = JobSpec::Extract {
+            archive: archive_path.clone(),
+            dest: dest_dir.clone(),
+            overwrite,
+            open_after,
+        };
+        self.spawn_job(spec, title, subtitle, open_after, move |tr| {
+            archive::extract_archive(&archive_path, &dest_dir, pw.as_deref(), overwrite, tr)
+                .map(|_| ())
+        });
+    }
 
+    fn spawn_job(
+        &mut self,
+        spec: JobSpec,
+        title: String,
+        subtitle: String,
+        open_dest_after: bool,
+        work: impl FnOnce(&Arc<ProgressTracker>) -> Result<(), String> + Send + 'static,
+    ) {
+        let tracker = ProgressTracker::new();
+        let (tr, ctx) = (Arc::clone(&tracker), self.ctx.clone());
         std::thread::spawn(move || {
-            if let Err(e) = archive::extract_archive(
-                &arc_clone,
-                &dest_clone,
-                pw.as_deref(),
-                overwrite,
-                &tr,
-            ) {
+            if let Err(e) = guarded(|| work(&tr)) {
                 tr.fail(e);
             }
+            ctx.request_repaint();
         });
-
         self.active_job = Some(ActiveJob {
+            spec,
             title,
             subtitle,
             tracker,
-            open_dest_after: open_after,
+            open_dest_after,
             opened_dest_once: false,
             started_at: std::time::Instant::now(),
         });
     }
 
+    fn retry_job(&mut self, spec: JobSpec) {
+        match spec {
+            JobSpec::Extract {
+                archive,
+                dest,
+                overwrite,
+                open_after,
+            } => self.start_extract_job(archive, dest, overwrite, open_after),
+            JobSpec::Test(archive) => self.start_test_job(archive),
+            JobSpec::Create => {}
+        }
+    }
+
     fn start_test_job(&mut self, archive_path: PathBuf) {
-        let tracker = ProgressTracker::new();
-        let tr = Arc::clone(&tracker);
-        let pw = if self.archive_password.is_empty() {
-            None
-        } else {
-            Some(self.archive_password.clone())
-        };
+        let pw = self.password();
         let title = format!(
             "Test CRC32 & Zip-Slip — {}",
             archive_path
@@ -459,19 +591,9 @@ impl BloodyRarApp {
         );
         let subtitle = archive_path.display().to_string();
 
-        std::thread::spawn(move || {
-            if let Err(e) = archive::test_archive(&archive_path, pw.as_deref(), &tr) {
-                tr.fail(e);
-            }
-        });
-
-        self.active_job = Some(ActiveJob {
-            title,
-            subtitle,
-            tracker,
-            open_dest_after: false,
-            opened_dest_once: false,
-            started_at: std::time::Instant::now(),
+        let spec = JobSpec::Test(archive_path.clone());
+        self.spawn_job(spec, title, subtitle, false, move |tr| {
+            archive::test_archive(&archive_path, pw.as_deref(), tr).map(|_| ())
         });
     }
 
@@ -483,8 +605,6 @@ impl BloodyRarApp {
         level: CompressionLevel,
         password: Option<String>,
     ) {
-        let tracker = ProgressTracker::new();
-        let tr = Arc::clone(&tracker);
         let title = format!(
             "Compression ({}) — {}",
             format.ext().to_uppercase(),
@@ -495,26 +615,9 @@ impl BloodyRarApp {
         );
         let subtitle = format!("Sortie : {}", out_path.display());
 
-        std::thread::spawn(move || {
-            if let Err(e) = archive::create_archive(
-                &sources,
-                &out_path,
-                format,
-                level,
-                password.as_deref(),
-                &tr,
-            ) {
-                tr.fail(e);
-            }
-        });
-
-        self.active_job = Some(ActiveJob {
-            title,
-            subtitle,
-            tracker,
-            open_dest_after: false,
-            opened_dest_once: false,
-            started_at: std::time::Instant::now(),
+        self.spawn_job(JobSpec::Create, title, subtitle, false, move |tr| {
+            archive::create_archive(&sources, &out_path, format, level, password.as_deref(), tr)
+                .map(|_| ())
         });
     }
 
@@ -536,22 +639,18 @@ impl BloodyRarApp {
     }
 
     fn load_preview(&mut self, archive_path: &Path, entry_path: &str) {
-        let pw = if self.archive_password.is_empty() {
-            None
-        } else {
-            Some(self.archive_password.as_str())
-        };
+        self.close_preview();
         self.preview_entry_name = Some(entry_path.to_string());
-        match archive::preview_entry(archive_path, entry_path, pw, 256 * 1024) {
-            Ok(bytes) => {
-                self.preview_bytes = Some(bytes);
-                self.preview_error = None;
-            }
-            Err(e) => {
-                self.preview_bytes = None;
-                self.preview_error = Some(e);
-            }
-        }
+        let (tx, rx) = mpsc::channel();
+        let (archive, entry) = (archive_path.to_path_buf(), entry_path.to_string());
+        let (pw, ctx) = (self.password(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(guarded(|| {
+                archive::preview_entry(&archive, &entry, pw.as_deref(), 256 * 1024)
+            }));
+            ctx.request_repaint();
+        });
+        self.pending_preview = Some(rx);
     }
 
     fn render_compact_window(&mut self, ui: &mut egui::Ui) {
@@ -560,7 +659,7 @@ impl BloodyRarApp {
         let time_secs = ctx.input(|i| i.time);
 
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical(|ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(tex) = &self.logo_texture {
                         ui.add(egui::Image::new((tex.id(), Vec2::splat(30.0))));
@@ -571,17 +670,23 @@ impl BloodyRarApp {
                             .as_ref()
                             .map(|j| j.title.clone())
                             .unwrap_or_else(|| "BloodyRAR".into());
-                        ui.label(
-                            RichText::new(title)
-                                .strong()
-                                .size(15.5)
-                                .color(palette.text),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(title)
+                                    .strong()
+                                    .size(15.5)
+                                    .color(palette.text),
+                            )
+                            .truncate(),
                         );
                         if let Some(job) = &self.active_job {
-                            ui.label(
-                                RichText::new(&job.subtitle)
-                                    .size(11.5)
-                                    .color(palette.text_muted),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&job.subtitle)
+                                        .size(11.5)
+                                        .color(palette.text_muted),
+                                )
+                                .truncate(),
                             );
                         }
                     });
@@ -590,6 +695,7 @@ impl BloodyRarApp {
                 ui.add_space(10.0);
 
                 let mut switch_to_manager = false;
+                let mut retry: Option<JobSpec> = None;
                 if let Some(job) = &mut self.active_job {
                     let tr = &job.tracker;
                     let finished = tr.finished.load(Ordering::Relaxed);
@@ -631,14 +737,20 @@ impl BloodyRarApp {
                     ui.add_space(8.0);
                     if let Some(e) = &err {
                         ui.label(RichText::new(e).color(palette.danger).strong());
+                        if password_retry(ui, &job.spec, &mut self.archive_password) {
+                            retry = Some(job.spec.clone());
+                        }
                     } else {
                         ui.label(RichText::new(&status).color(if finished { palette.success } else { palette.text }));
                         if !cur.is_empty() && !finished {
-                            ui.label(
-                                RichText::new(format!("En cours : {cur}"))
-                                    .monospace()
-                                    .size(11.5)
-                                    .color(palette.text_muted),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("En cours : {cur}"))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(palette.text_muted),
+                                )
+                                .truncate(),
                             );
                         }
                     }
@@ -691,9 +803,24 @@ impl BloodyRarApp {
                         }
                     });
                 }
+                if let Some(spec) = retry {
+                    self.retry_job(spec);
+                }
                 if switch_to_manager {
                     self.compact_mode = false;
-                    self.active_job = None;
+                    let dir = self.active_job.take().and_then(|j| match j.spec {
+                        JobSpec::Extract { dest, .. } => Some(dest),
+                        JobSpec::Test(p) => p.parent().map(Path::to_path_buf),
+                        JobSpec::Create => {
+                            let out = j.tracker.result_path.lock().ok()?.clone()?;
+                            out.parent().map(Path::to_path_buf)
+                        }
+                    });
+                    self.refresh_drives();
+                    match dir {
+                        Some(d) if d.is_dir() => self.navigate_disk(d),
+                        _ => self.refresh_current_view(),
+                    }
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(1240.0, 780.0)));
                 }
             });
@@ -742,6 +869,7 @@ impl BloodyRarApp {
                                         info.clone(),
                                         Arc::clone(&self.update_state),
                                         Arc::clone(&self.should_exit_for_update),
+                                self.ctx.clone(),
                                     );
                                 }
                             });
@@ -838,7 +966,7 @@ impl BloodyRarApp {
                         let sel = self.selected_disk_paths();
                         if !sel.is_empty() {
                             self.open_create_dialog(sel);
-                        } else if let Some(files) = rfd::FileDialog::new()
+                        } else if let Some(files) = self.file_dialog.clone()
                             .set_title("Sélectionner des fichiers à compresser")
                             .pick_files()
                         {
@@ -870,7 +998,7 @@ impl BloodyRarApp {
                     });
 
                     if ui.button("Ouvrir archive...").clicked() {
-                        if let Some(file) = rfd::FileDialog::new()
+                        if let Some(file) = self.file_dialog.clone()
                             .set_title("Ouvrir une archive (ZIP, RAR, 7Z, TAR, GZ, ZST)")
                             .add_filter(
                                 "Archives",
@@ -889,40 +1017,28 @@ impl BloodyRarApp {
                         let sel = self.selected_disk_paths();
                         ui.add_enabled_ui(!sel.is_empty(), |ui| {
                             if ui.button("Supprimer").clicked() {
-                                let mut errors = Vec::new();
-                                for p in sel {
-                                    let res = if p.is_dir() {
-                                        fs::remove_dir_all(&p)
-                                    } else {
-                                        fs::remove_file(&p)
-                                    };
-                                    if let Err(e) = res {
-                                        errors.push(format!("{} : {e}", p.display()));
-                                    }
-                                }
-                                if errors.is_empty() {
-                                    self.toast = Some(("Élément(s) supprimé(s).".into(), false));
-                                } else {
-                                    self.toast = Some((errors.join(" | "), true));
-                                }
-                                self.refresh_current_view();
+                                self.delete_modal = Some(sel);
                             }
                         });
                     }
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        for skin_opt in [BloodySkin::Parchment, BloodySkin::Obsidian, BloodySkin::Dracula] {
-                            let selected = self.skin == skin_opt;
-                            if ui.selectable_label(selected, skin_opt.label()).clicked() {
-                                self.skin = skin_opt;
+                    ui.separator();
+                    if ui.button("Menu OS & MAJ").clicked() {
+                        self.run_shell_task(None);
+                        self.show_settings_modal = true;
+                    }
+                    egui::ComboBox::from_id_salt("skin")
+                        .selected_text(self.skin.label())
+                        .width(90.0)
+                        .show_ui(ui, |ui| {
+                            for skin in [
+                                BloodySkin::Dracula,
+                                BloodySkin::Obsidian,
+                                BloodySkin::Parchment,
+                            ] {
+                                ui.selectable_value(&mut self.skin, skin, skin.label());
                             }
-                        }
-                        ui.separator();
-                        if ui.button("Menu OS & MAJ").clicked() {
-                            self.shell_status = shell_integration::inspect_shell_integration();
-                            self.show_settings_modal = true;
-                        }
-                    });
+                        });
                 });
             });
 
@@ -937,47 +1053,42 @@ impl BloodyRarApp {
             .show(ui, |ui| {
                 self.render_update_banner(ui);
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("⬆ Parent").clicked() {
                         self.go_up();
                     }
                     if ui.button("↻").on_hover_text("Actualiser").clicked() {
+                        self.refresh_drives();
                         self.refresh_current_view();
                     }
 
                     // Quick OS directories + drives
-                    if let Some(d) = dirs::desktop_dir() {
-                        if ui.button("Bureau").clicked() {
-                            self.navigate_disk(d);
+                    let mut go_to: Option<PathBuf> = None;
+                    for (label, dir) in &self.quick_dirs {
+                        if ui.button(*label).clicked() {
+                            go_to = Some(dir.clone());
                         }
                     }
-                    if let Some(d) = dirs::download_dir() {
-                        if ui.button("Téléchargements").clicked() {
-                            self.navigate_disk(d);
+                    let drives = self.drives.lock().map(|g| g.clone()).unwrap_or_default();
+                    for drive in drives {
+                        if ui.button(drive.display().to_string()).clicked() {
+                            go_to = Some(drive);
                         }
                     }
-                    if let Some(d) = dirs::home_dir() {
-                        if ui.button("Accueil").clicked() {
-                            self.navigate_disk(d);
-                        }
+                    if let Some(dir) = go_to {
+                        self.navigate_disk(dir);
                     }
-                    #[cfg(target_os = "windows")]
-                    {
-                        for letter in ['C', 'D', 'E', 'F', 'G'] {
-                            let drv = PathBuf::from(format!("{letter}:\\"));
-                            if drv.exists() && ui.button(format!("{letter}:\\")).clicked() {
-                                self.navigate_disk(drv);
-                            }
-                        }
-                    }
-
-                    ui.separator();
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.path_input)
-                            .desired_width(ui.available_width() - 230.0)
+                            .desired_width((ui.available_width() - 230.0).max(120.0))
                             .hint_text("Chemin d'un dossier ou d'une archive (.zip, .rar, .7z...)"),
                     );
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    let entered =
+                        resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.button("Aller").clicked() || entered {
                         let p = PathBuf::from(self.path_input.trim());
                         if p.is_file() && is_archive_path(&p) {
                             self.open_archive_path(p);
@@ -985,14 +1096,6 @@ impl BloodyRarApp {
                             self.navigate_disk(p);
                         } else {
                             self.toast = Some((format!("Chemin introuvable : {}", p.display()), true));
-                        }
-                    }
-                    if ui.button("Aller").clicked() {
-                        let p = PathBuf::from(self.path_input.trim());
-                        if p.is_file() && is_archive_path(&p) {
-                            self.open_archive_path(p);
-                        } else if p.is_dir() {
-                            self.navigate_disk(p);
                         }
                     }
                     ui.add(
@@ -1054,13 +1157,6 @@ impl BloodyRarApp {
                                 .color(if *is_err { palette.danger } else { palette.success }),
                         );
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("ZIP • RAR • 7Z • TAR.GZ • TAR.ZST • Zip-Slip Guard")
-                                .size(11.0)
-                                .color(palette.text_muted),
-                        );
-                    });
                 });
             });
 
@@ -1079,10 +1175,8 @@ impl BloodyRarApp {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Aperçu fichier").strong().size(14.0));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("✕").clicked() {
-                                self.preview_entry_name = None;
-                                self.preview_bytes = None;
-                                self.preview_error = None;
+                            if ui.button("×").clicked() {
+                                self.close_preview();
                             }
                         });
                     });
@@ -1100,7 +1194,9 @@ impl BloodyRarApp {
                     });
                     ui.separator();
                     egui::ScrollArea::both().show(ui, |ui| {
-                        if let Some(err) = &self.preview_error {
+                        if self.pending_preview.is_some() {
+                            ui.spinner();
+                        } else if let Some(err) = &self.preview_error {
                             ui.label(RichText::new(err).color(palette.danger));
                         } else if let Some(bytes) = &self.preview_bytes {
                             match self.preview_tab {
@@ -1141,15 +1237,14 @@ impl BloodyRarApp {
                     let mut test_arc: Option<PathBuf> = None;
                     let mut quick_zip_target: Option<PathBuf> = None;
 
-                    let filtered: Vec<(usize, DiskEntry)> = self
-                        .disk_entries
+                    let disk_entries = Arc::clone(&self.disk_entries);
+                    let filtered: Vec<(usize, &DiskEntry)> = disk_entries
                         .iter()
                         .enumerate()
                         .filter(|(_, e)| {
                             filter_lower.is_empty()
                                 || e.name.to_ascii_lowercase().contains(&filter_lower)
                         })
-                        .map(|(i, e)| (i, e.clone()))
                         .collect();
 
                     TableBuilder::new(ui)
@@ -1191,7 +1286,7 @@ impl BloodyRarApp {
                         })
                         .body(|body| {
                             body.rows(25.0, filtered.len(), |mut row| {
-                                let (orig_idx, entry) = &filtered[row.index()];
+                                let (orig_idx, entry) = (&filtered[row.index()].0, filtered[row.index()].1);
                                 let is_sel = self.selected_indices.contains(orig_idx);
                                 row.set_selected(is_sel);
 
@@ -1210,7 +1305,7 @@ impl BloodyRarApp {
                                     let icon = if entry.is_dir {
                                         "📁"
                                     } else if entry.is_archive {
-                                        "🩸"
+                                        "📦"
                                     } else {
                                         "📄"
                                     };
@@ -1224,8 +1319,14 @@ impl BloodyRarApp {
                                         RichText::new(format!("{icon} {}", entry.name)).color(color),
                                     );
                                     if resp.clicked() {
-                                        self.selected_indices.clear();
-                                        self.selected_indices.insert(*orig_idx);
+                                        if ui.input(|i| i.modifiers.command) {
+                                            if !self.selected_indices.remove(orig_idx) {
+                                                self.selected_indices.insert(*orig_idx);
+                                            }
+                                        } else {
+                                            self.selected_indices.clear();
+                                            self.selected_indices.insert(*orig_idx);
+                                        }
                                     }
                                     if resp.double_clicked() {
                                         if entry.is_dir {
@@ -1314,8 +1415,8 @@ impl BloodyRarApp {
                     }
                     if let Some(t) = quick_zip_target {
                         let parent = t.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-                        let base = t.file_stem().or_else(|| t.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "pack".into());
-                        self.start_create_job(vec![t], parent.join(format!("{base}.zip")), CreateFormat::Zip, CompressionLevel::Normal, None);
+                        let out = unique_output_path(&parent, &default_archive_base(&t), "zip");
+                        self.start_create_job(vec![t], out, CreateFormat::Zip, CompressionLevel::Normal, None);
                     }
                 }
                 ViewContext::Archive { path, entries, .. } => {
@@ -1323,7 +1424,7 @@ impl BloodyRarApp {
 
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("Mot de passe archive (si chiffrée) :"))
+                            RichText::new("Mot de passe archive (si chiffrée) :")
                                 .size(11.5)
                                 .color(palette.text_muted),
                         );
@@ -1338,14 +1439,13 @@ impl BloodyRarApp {
                     });
                     ui.add_space(4.0);
 
-                    let filtered: Vec<(usize, ArchiveEntryInfo)> = entries
+                    let filtered: Vec<(usize, &ArchiveEntryInfo)> = entries
                         .iter()
                         .enumerate()
                         .filter(|(_, e)| {
                             filter_lower.is_empty()
                                 || e.path.to_ascii_lowercase().contains(&filter_lower)
                         })
-                        .map(|(i, e)| (i, e.clone()))
                         .collect();
 
                     TableBuilder::new(ui)
@@ -1380,7 +1480,7 @@ impl BloodyRarApp {
                         })
                         .body(|body| {
                             body.rows(24.0, filtered.len(), |mut row| {
-                                let (orig_idx, e) = &filtered[row.index()];
+                                let (orig_idx, e) = (&filtered[row.index()].0, filtered[row.index()].1);
                                 let is_sel = self.selected_indices.contains(orig_idx);
                                 row.set_selected(is_sel);
 
@@ -1453,6 +1553,7 @@ impl BloodyRarApp {
         self.render_integrity_modal(&ctx);
         self.render_new_folder_modal(&ctx);
         self.render_settings_modal(&ctx);
+        self.render_delete_modal(&ctx);
     }
 
     fn render_extract_dialog(&mut self, ctx: &egui::Context) {
@@ -1479,7 +1580,7 @@ impl BloodyRarApp {
                             egui::TextEdit::singleline(&mut dlg.destination).desired_width(360.0),
                         );
                         if ui.button("Parcourir...").clicked() {
-                            if let Some(folder) = rfd::FileDialog::new()
+                            if let Some(folder) = self.file_dialog.clone()
                                 .set_title("Choisir le dossier d'extraction")
                                 .pick_folder()
                             {
@@ -1564,19 +1665,29 @@ impl BloodyRarApp {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} source(s) sélectionnée(s)", dlg.sources.len())).strong());
                         if ui.small_button("+ Fichiers").clicked() {
-                            if let Some(files) = rfd::FileDialog::new().pick_files() {
+                            if let Some(files) = self.file_dialog.clone().pick_files() {
                                 dlg.sources.extend(files);
                             }
                         }
                         if ui.small_button("+ Dossier").clicked() {
-                            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            if let Some(folder) = self.file_dialog.clone().pick_folder() {
                                 dlg.sources.push(folder);
                             }
                         }
                     });
                     egui::ScrollArea::vertical().max_height(80.0).show(ui, |ui| {
-                        for s in &dlg.sources {
-                            ui.label(RichText::new(s.display().to_string()).size(11.0).color(palette.text_muted));
+                        for s in dlg.sources.iter().take(200) {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(s.display().to_string())
+                                        .size(11.0)
+                                        .color(palette.text_muted),
+                                )
+                                .truncate(),
+                            );
+                        }
+                        if dlg.sources.len() > 200 {
+                            ui.label(format!("… et {} autres", dlg.sources.len() - 200));
                         }
                     });
 
@@ -1591,7 +1702,7 @@ impl BloodyRarApp {
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut dlg.output_dir).desired_width(360.0));
                         if ui.button("Parcourir...").clicked() {
-                            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            if let Some(folder) = self.file_dialog.clone().pick_folder() {
                                 dlg.output_dir = folder.display().to_string();
                             }
                         }
@@ -1642,22 +1753,32 @@ impl BloodyRarApp {
                         });
                     }
 
+                    let ext = dlg.format.ext();
+                    let base = dlg.archive_base_name.trim();
+                    let base = base.strip_suffix(&format!(".{ext}")).unwrap_or(base);
+                    let out = PathBuf::from(dlg.output_dir.trim()).join(format!(
+                        "{}.{ext}",
+                        if base.is_empty() { "BloodyRAR_Archive" } else { base }
+                    ));
+                    let replaces = out.exists();
+                    if replaces {
+                        ui.label(
+                            RichText::new("⚠ Une archive de ce nom existe déjà : elle sera remplacée.")
+                                .color(palette.warning),
+                        );
+                    }
+
                     ui.add_space(12.0);
                     ui.separator();
                     ui.horizontal(|ui| {
                         let ok = egui::Button::new(
-                            RichText::new("Créer l'archive").color(Color32::WHITE).strong(),
+                            RichText::new(if replaces { "Remplacer l'archive" } else { "Créer l'archive" })
+                                .color(Color32::WHITE)
+                                .strong(),
                         )
                         .fill(palette.primary);
-                        if ui.add(ok).clicked() {
-                            let base = dlg.archive_base_name.trim();
-                            let file_name = if base.is_empty() {
-                                format!("BloodyRAR_Archive.{}", dlg.format.ext())
-                            } else {
-                                format!("{base}.{}", dlg.format.ext())
-                            };
-                            let out = PathBuf::from(dlg.output_dir.trim()).join(file_name);
-                            let pw = if dlg.password.is_empty() {
+                        if ui.add_enabled(!dlg.sources.is_empty(), ok).clicked() {
+                            let pw = if dlg.password.is_empty() || dlg.format != CreateFormat::Zip {
                                 None
                             } else {
                                 Some(dlg.password.clone())
@@ -1683,6 +1804,7 @@ impl BloodyRarApp {
         let mut close_job = false;
         let mut refresh_after = false;
         let mut finished_report: Option<IntegrityReport> = None;
+        let mut retry: Option<JobSpec> = None;
         let palette = self.skin.palette();
         let time_secs = ctx.input(|i| i.time);
 
@@ -1742,10 +1864,18 @@ impl BloodyRarApp {
                         ui.add_space(6.0);
                         if let Some(e) = &err {
                             ui.label(RichText::new(e).color(palette.danger).strong());
+                            if password_retry(ui, &job.spec, &mut self.archive_password) {
+                                retry = Some(job.spec.clone());
+                            }
                         } else {
                             ui.label(RichText::new(&status).color(if finished { palette.success } else { palette.text }));
                             if !cur.is_empty() && !finished {
-                                ui.label(RichText::new(cur).monospace().size(11.0).color(palette.text_muted));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(cur).monospace().size(11.0).color(palette.text_muted),
+                                    )
+                                    .truncate(),
+                                );
                             }
                         }
                         ui.add_space(10.0);
@@ -1778,6 +1908,9 @@ impl BloodyRarApp {
         if close_job {
             self.active_job = None;
         }
+        if let Some(spec) = retry {
+            self.retry_job(spec);
+        }
         if let Some(rep) = finished_report {
             self.integrity_modal = Some(rep);
         }
@@ -1797,7 +1930,7 @@ impl BloodyRarApp {
                 .default_width(450.0)
                 .show(ctx, |ui| {
                     let headline = if rep.ok() {
-                        format!("✓ Archive saine : {}", rep.archive_name)
+                        format!("✔ Archive saine : {}", rep.archive_name)
                     } else {
                         format!("⚠ Anomalies détectées : {}", rep.archive_name)
                     };
@@ -1877,6 +2010,12 @@ impl BloodyRarApp {
         }
         let mut open = self.show_settings_modal;
         let palette = self.skin.palette();
+        let (shell_status, shell_feedback, shell_busy) = self
+            .shell_panel
+            .lock()
+            .map(|g| (g.status.clone(), g.feedback.clone(), g.busy))
+            .unwrap_or_default();
+        let shell_status = shell_status.unwrap_or_default();
 
         egui::Window::new("Intégration OS & Mises à jour automatiques")
             .open(&mut open)
@@ -1888,13 +2027,13 @@ impl BloodyRarApp {
                 ui.label(RichText::new("Menu contextuel système").strong().size(14.0));
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(if self.shell_status.classic_menu_installed {
+                        RichText::new(if shell_status.classic_menu_installed {
                             "● Menu classique actif"
                         } else {
                             "○ Menu classique inactif"
                         })
                         .size(12.0)
-                        .color(if self.shell_status.classic_menu_installed {
+                        .color(if shell_status.classic_menu_installed {
                             palette.success
                         } else {
                             palette.text_muted
@@ -1902,13 +2041,13 @@ impl BloodyRarApp {
                     );
                     ui.separator();
                     ui.label(
-                        RichText::new(if self.shell_status.modern_menu_installed {
+                        RichText::new(if shell_status.modern_menu_installed {
                             "● Menu principal Win11 / Natif actif"
                         } else {
                             "○ Menu principal Win11 / Natif inactif"
                         })
                         .size(12.0)
-                        .color(if self.shell_status.modern_menu_installed {
+                        .color(if shell_status.modern_menu_installed {
                             palette.success
                         } else {
                             palette.text_muted
@@ -1916,11 +2055,17 @@ impl BloodyRarApp {
                     );
                 });
                 ui.label(
-                    RichText::new(&self.shell_status.details)
+                    RichText::new(&shell_status.details)
                         .size(11.5)
                         .color(palette.text_muted),
                 );
                 ui.add_space(6.0);
+                if shell_busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Opération système en cours...");
+                    });
+                }
                 ui.horizontal(|ui| {
                     let reg_btn = egui::Button::new(
                         RichText::new("Enregistrer / Réparer le menu contextuel")
@@ -1928,27 +2073,18 @@ impl BloodyRarApp {
                             .strong(),
                     )
                     .fill(palette.primary);
-                    if ui.add(reg_btn).clicked() {
-                        match shell_integration::register_shell_integration() {
-                            Ok(m) => self.shell_feedback = Some(m),
-                            Err(e) => self.shell_feedback = Some(format!("Erreur : {e}")),
-                        }
-                        self.shell_status = shell_integration::inspect_shell_integration();
+                    if ui.add_enabled(!shell_busy, reg_btn).clicked() {
+                        self.run_shell_task(Some(shell_integration::register_shell_integration));
                     }
                     if ui.button("Désinstaller le menu").clicked() {
-                        match shell_integration::unregister_shell_integration() {
-                            Ok(m) => self.shell_feedback = Some(m),
-                            Err(e) => self.shell_feedback = Some(format!("Erreur : {e}")),
-                        }
-                        self.shell_status = shell_integration::inspect_shell_integration();
+                        self.run_shell_task(Some(shell_integration::unregister_shell_integration));
                     }
                     #[cfg(target_os = "windows")]
                     if ui.button("Redémarrer Explorer").clicked() {
                         shell_integration::restart_windows_explorer();
-                        self.shell_feedback = Some("Explorateur Windows relancé.".into());
                     }
                 });
-                if let Some(fb) = &self.shell_feedback {
+                if let Some(fb) = &shell_feedback {
                     ui.add_space(4.0);
                     ui.label(RichText::new(fb).size(11.5).color(palette.success));
                 }
@@ -1979,7 +2115,7 @@ impl BloodyRarApp {
                     }
                     UpdateStatus::UpToDate(v) => {
                         ui.label(
-                            RichText::new(format!("✓ BloodyRAR v{v} est à jour."))
+                            RichText::new(format!("✔ BloodyRAR v{v} est à jour."))
                                 .color(palette.success),
                         );
                     }
@@ -2006,6 +2142,7 @@ impl BloodyRarApp {
                                 info,
                                 Arc::clone(&self.update_state),
                                 Arc::clone(&self.should_exit_for_update),
+                                self.ctx.clone(),
                             );
                         }
                     }
@@ -2042,7 +2179,10 @@ impl BloodyRarApp {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui.button("Vérifier les mises à jour maintenant").clicked() {
-                        updater::spawn_update_check(Arc::clone(&self.update_state));
+                        updater::spawn_update_check(
+                            Arc::clone(&self.update_state),
+                            self.ctx.clone(),
+                        );
                     }
                     if ui.button("Page GitHub Releases").clicked() {
                         let _ = open::that("https://github.com/t12lve/BloodyRAR/releases");
@@ -2052,6 +2192,99 @@ impl BloodyRarApp {
 
         self.show_settings_modal = open;
     }
+
+    fn render_delete_modal(&mut self, ctx: &egui::Context) {
+        let Some(paths) = &self.delete_modal else {
+            return;
+        };
+        let palette = self.skin.palette();
+        let (mut confirm, mut close) = (false, false);
+        egui::Window::new("Supprimer ?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(format!("Placer {} élément(s) dans la corbeille ?", paths.len()));
+                for p in paths.iter().take(8) {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy();
+                    ui.label(RichText::new(name).size(11.5).color(palette.text_muted));
+                }
+                if paths.len() > 8 {
+                    ui.label(format!("… et {} autres", paths.len() - 8));
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let ok = egui::Button::new(RichText::new("Supprimer").color(Color32::WHITE))
+                        .fill(palette.primary);
+                    confirm = ui.add(ok).clicked();
+                    close = ui.button("Annuler").clicked();
+                });
+            });
+        if confirm || close {
+            let paths = self.delete_modal.take().unwrap_or_default();
+            if confirm {
+                let (tx, rx) = mpsc::channel();
+                let ctx = self.ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(guarded(|| trash::delete_all(&paths).map_err(|e| e.to_string())));
+                    ctx.request_repaint();
+                });
+                self.pending_delete = Some(rx);
+            }
+        }
+    }
+}
+
+impl Drop for BloodyRarApp {
+    /// Fenêtre fermée pendant une tâche : on l'annule et on lui laisse le temps d'effacer
+    /// son fichier partiel.
+    fn drop(&mut self) {
+        if let Some(job) = &self.active_job {
+            job.tracker.cancelled.store(true, Ordering::SeqCst);
+            for _ in 0..60 {
+                if job.tracker.finished.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// Une archive corrompue peut faire paniquer un décodeur tiers : on affiche une erreur
+/// au lieu de laisser la fenêtre attendre indéfiniment.
+fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        Err("Erreur interne : le fichier est peut-être corrompu (détails dans BloodyRAR-crash.log).".into())
+    })
+}
+
+/// `None` tant que le thread travaille.
+fn poll<T>(rx: &Receiver<Result<T, String>>) -> Option<Result<T, String>> {
+    match rx.try_recv() {
+        Ok(res) => Some(res),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err("Opération interrompue.".into())),
+    }
+}
+
+/// Champ de mot de passe affiché après un échec ; renvoie vrai si l'utilisateur veut réessayer.
+fn password_retry(ui: &mut egui::Ui, spec: &JobSpec, password: &mut String) -> bool {
+    if matches!(spec, JobSpec::Create) {
+        return false;
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label("Mot de passe (si archive chiffrée) :");
+        let field = ui.add(
+            egui::TextEdit::singleline(password)
+                .password(true)
+                .desired_width(150.0),
+        );
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.button("Réessayer").clicked() || entered
+    })
+    .inner
 }
 
 impl eframe::App for BloodyRarApp {
@@ -2065,6 +2298,8 @@ impl eframe::App for BloodyRarApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+
+        self.poll_background();
 
         if self.compact_mode {
             self.render_compact_window(ui);
