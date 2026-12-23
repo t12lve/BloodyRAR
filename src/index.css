@@ -1,0 +1,180 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+    --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+    color-scheme: light;
+    scroll-padding-top: 4.5rem;
+
+    /* Light Surfaces — Warm Ivory Parchment */
+    --m3-surface: #faf6f3;
+    --m3-surface-container-low: #f3ede9;
+    --m3-surface-container: #ebe3de;
+    --m3-surface-container-high: #e2d8d2;
+    --m3-surface-container-highest: #d8ccc5;
+    --m3-on-surface: #1b1519;
+    --m3-on-surface-variant: #584c52;
+    --m3-outline: #86777f;
+    --m3-outline-variant: #d1c4ca;
+
+    /* Default Skin: Dracula · Sang (Oxblood Wax-Seal Crimson) */
+    --m3-primary: #93162a;
+    --m3-on-primary: #fff8f8;
+    --m3-primary-container: #f8d4da;
+    --m3-on-primary-container: #3e050f;
+    --m3-secondary-container: #e8dce0;
+    --m3-on-secondary-container: #24191e;
+    --blood-meniscus: rgba(155, 24, 46, 0.35);
+    --blood-pool: #7a1022;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    /* Dark Surfaces — Nocturnal Obsidian & Velvet Plum */
+    --m3-surface: #0b090c;
+    --m3-surface-container-low: #131016;
+    --m3-surface-container: #1a151e;
+    --m3-surface-container-high: #231d29;
+    --m3-surface-container-highest: #2e2636;
+    --m3-on-surface: #f3ece8;
+    --m3-on-surface-variant: #b3a6ae;
+    --m3-outline: #857680;
+    --m3-outline-variant: #342b38;
+
+    /* Default Skin Dark: Dracula · Sang (Glossy Garnet Crimson) */
+    --m3-primary: #c8243c;
+    --m3-on-primary: #fff7f8;
+    --m3-primary-container: #5c101e;
+    --m3-on-primary-container: #ffd8de;
+    --m3-secondary-container: #281f2c;
+    --m3-on-secondary-container: #ede2e7;
+    --m3-accent-text: #f06a7e;
+    --blood-meniscus: rgba(235, 92, 114, 0.45);
+    --blood-pool: #8c1528;
+  }
+
+  :root:not(.dark) {
+    --m3-accent-text: #93162a;
+  }
+
+  /* Skin: Obsidienne · Argent (Quiet Basalt & Pewter Garnet) */
+  [data-skin="obsidian"] {
+    --m3-primary: #5e1d2b;
+    --m3-on-primary: #faf7f8;
+    --m3-primary-container: #e8d9dc;
+    --m3-on-primary-container: #2b0a12;
+    --m3-accent-text: #6a2131;
+    --blood-pool: #591826;
+  }
+  .dark[data-skin="obsidian"] {
+    --m3-surface: #0c0d10;
+    --m3-surface-container-low: #13151a;
+    --m3-surface-container: #1a1d24;
+    --m3-surface-container-high: #232730;
+    --m3-surface-container-highest: #2e333e;
+    --m3-outline-variant: #303540;
+    --m3-primary: #a3263c;
+    --m3-on-primary: #fff7f8;
+    --m3-primary-container: #45131e;
+    --m3-on-primary-container: #f4d6dc;
+    --m3-accent-text: #e07b8c;
+    --blood-pool: #6e1628;
+  }
+
+  /* Skin: Parchemin · Cire (Museum Ivory & Burgundy Seal) */
+  [data-skin="parchment"] {
+    --m3-primary: #821426;
+    --m3-on-primary: #fff9f7;
+    --m3-primary-container: #f5d8dc;
+    --m3-on-primary-container: #3a0610;
+    --m3-accent-text: #821426;
+    --blood-pool: #731020;
+  }
+  .dark[data-skin="parchment"] {
+    --m3-surface: #141010;
+    --m3-surface-container-low: #1d1717;
+    --m3-surface-container: #261e1e;
+    --m3-surface-container-high: #312727;
+    --m3-surface-container-highest: #3d3131;
+    --m3-outline-variant: #443737;
+    --m3-primary: #b9283c;
+    --m3-on-primary: #fff8f6;
+    --m3-primary-container: #57121d;
+    --m3-on-primary-container: #fbdbe0;
+    --m3-accent-text: #ec7b8b;
+    --blood-pool: #871829;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--m3-surface);
+    color: var(--m3-on-surface);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  [role="tab"],
+  [role="menuitem"] {
+    cursor: pointer;
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--m3-accent-text);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.m3-transition {
+  transition-property: background-color, border-color, color, transform, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Subtle crimson lacquer progress sheen inside ExtractionBoxModal */
+@keyframes blood-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.blood-progress-sheen {
+  animation: blood-sheen 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3-transition {
+    transition-duration: 0.01ms !important;
+  }
+  .blood-progress-sheen {
+    animation: none !important;
+  }
+}

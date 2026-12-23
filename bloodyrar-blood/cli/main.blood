@@ -1,0 +1,40 @@
+namespace bloodyrar_cli
+
+/// Point d'entrée CLI de BloodyRAR (Blood 0.0.19) invoqué par le terminal ou le menu Windows 11.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            let _ = try {
+                std.sys.Stdio.write_out(std.bytes.of_str("BloodyRAR (Blood 0.0.19) — Usage: bloodyrar [--extract-here|--extract-to-folder|--test|--menu] <chemin>\n"))?
+            } catch {
+                std.sys.IoError { .. } => ()
+            }
+            return 0
+        }
+
+        let cmd = args[0]
+        let target = if args.len() > 1 { args[1] } else { "Calques Paysage 2X.zip" }
+
+        if cmd == "--menu" {
+            let entries = bloodyrar_shell.build_win11_cascading_menu(target, false)
+            for item in entries {
+                let line = "${item.label} (${item.cli_flag})\n"
+                let _ = try {
+                    std.sys.Stdio.write_out(std.bytes.of_str(line))?
+                } catch {
+                    std.sys.IoError { .. } => ()
+                }
+            }
+            return 0
+        }
+
+        let msg = "BloodyRAR exécute ${cmd} sur ${target}\n"
+        let _ = try {
+            std.sys.Stdio.write_out(std.bytes.of_str(msg))?
+        } catch {
+            std.sys.IoError { .. } => ()
+        }
+        0
+    }
+}

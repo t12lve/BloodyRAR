@@ -1,0 +1,41 @@
+namespace bloodyrar_shell
+
+test "Sous-menu Windows 11 pour Calques Paysage 2X.zip" {
+    let items = build_win11_cascading_menu("Calques Paysage 2X.zip", false)
+    assert items.len() == 5
+    assert items[0].label == "Ouvrir avec BloodyRAR"
+    assert items[1].label == "Extraire les fichiers..."
+    assert items[2].label == "Extraire vers \"Calques Paysage 2X\\\""
+    assert items[3].label == "Extraire ici"
+    assert items[4].label == "Tester l'archive"
+}
+
+test "Sous-menu macOS ARM64 et Linux ARM64 avec separateur POSIX" {
+    let mac = build_cascading_menu("Calques Paysage 2X.zip", false, .MacOsArm64)
+    assert mac[2].label == "Extraire vers \"Calques Paysage 2X/\""
+
+    let linux_arm = platform_spec(.LinuxArm64)
+    assert linux_arm.target_triple == "aarch64-linux"
+    assert linux_arm.gpu_backend == "Vulkan ARM64 Wayland/XCB (pkg/ui)"
+
+    let mac_arm = platform_spec(.MacOsArm64)
+    assert mac_arm.target_triple == "aarch64-macos"
+    assert mac_arm.gpu_backend == "Metal Apple Silicon (pkg/ui)"
+}
+
+test "Sous-menu Windows 11 pour un dossier standard" {
+    let items = build_win11_cascading_menu("SteamLibrary", true)
+    assert items.len() == 3
+    assert items[0].label == "Ajouter à l'archive..."
+    assert items[1].label == "Ajouter à \"SteamLibrary.zip\""
+    assert items[2].label == "Ajouter à \"SteamLibrary.7z\""
+}
+
+test "Generation de commande pour bloodyrar_shell.dll" {
+    let cmd = build_launch_command(
+        "C:\\Program Files\\BloodyRAR\\bloodyrar.exe",
+        "D:\\Projets\\Calques Paysage 2X.zip",
+        .ExtractToNamedFolder,
+    )
+    assert cmd == "\"C:\\Program Files\\BloodyRAR\\bloodyrar.exe\" --extract-to-folder \"D:\\Projets\\Calques Paysage 2X.zip\""
+}

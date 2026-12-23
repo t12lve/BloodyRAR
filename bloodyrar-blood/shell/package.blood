@@ -1,0 +1,7 @@
+Package {
+    name: "bloodyrar_shell",
+    version: "1.0.0",
+    deps: [
+        Dep { name: "bloodyrar_core", source: .Path { path: "../core" } },
+    ],
+}

@@ -1,0 +1,68 @@
+namespace bloodyrar_gui
+
+/// Palettes Material Design 3 dynamiques pour BloodyRAR (rendu GPU natif DirectX 12 / Metal / Vulkan).
+@derive(Copy, Eq, Show)
+pub enum M3Seed {
+    Copper,
+    Cobalt,
+    Sage,
+}
+
+@derive(Copy, Eq)
+pub struct M3Palette {
+    pub surface: u32,
+    pub surface_container_low: u32,
+    pub surface_container: u32,
+    pub surface_container_high: u32,
+    pub on_surface: u32,
+    pub on_surface_variant: u32,
+    pub outline_variant: u32,
+    pub primary: u32,
+    pub on_primary: u32,
+    pub primary_container: u32,
+    pub on_primary_container: u32,
+}
+
+pub fn m3_dark_palette(seed: M3Seed) -> M3Palette {
+    match seed {
+        .Copper => M3Palette {
+            surface: 0x111318FF,
+            surface_container_low: 0x191C22FF,
+            surface_container: 0x1D2027FF,
+            surface_container_high: 0x272B33FF,
+            on_surface: 0xE2E2E9FF,
+            on_surface_variant: 0xC4C6D0FF,
+            outline_variant: 0x3C404AFF,
+            primary: 0xFFB59BFF,
+            on_primary: 0x571D00FF,
+            primary_container: 0x7C2E06FF,
+            on_primary_container: 0xFFDBD0FF,
+        }
+        .Cobalt => M3Palette {
+            surface: 0x111318FF,
+            surface_container_low: 0x191C22FF,
+            surface_container: 0x1D2027FF,
+            surface_container_high: 0x272B33FF,
+            on_surface: 0xE2E2E9FF,
+            on_surface_variant: 0xC4C6D0FF,
+            outline_variant: 0x3C404AFF,
+            primary: 0xADC6FFFF,
+            on_primary: 0x002E69FF,
+            primary_container: 0x0D4499FF,
+            on_primary_container: 0xD8E2FFFF,
+        }
+        .Sage => M3Palette {
+            surface: 0x111318FF,
+            surface_container_low: 0x191C22FF,
+            surface_container: 0x1D2027FF,
+            surface_container_high: 0x272B33FF,
+            on_surface: 0xE2E2E9FF,
+            on_surface_variant: 0xC4C6D0FF,
+            outline_variant: 0x3C404AFF,
+            primary: 0x8BD6B3FF,
+            on_primary: 0x003825FF,
+            primary_container: 0x005138FF,
+            on_primary_container: 0xA7F2CEFF,
+        }
+    }
+}

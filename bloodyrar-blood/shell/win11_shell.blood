@@ -1,0 +1,193 @@
+namespace bloodyrar_shell
+
+/// Plateformes natives prises en charge par BloodyRAR (Windows, macOS, Linux sur x86-64 et ARM64).
+@derive(Copy, Eq, Show)
+pub enum TargetPlatform {
+    WindowsX64,
+    WindowsArm64,
+    MacOsArm64,
+    MacOsX64,
+    LinuxX64,
+    LinuxArm64,
+}
+
+/// Verbes exposés dans le sous-menu en cascade (Windows 11 IExplorerCommand, macOS Finder, Linux Dolphin/Nautilus).
+@derive(Copy, Eq, Show)
+pub enum ShellVerb {
+    OpenWithBloodyRar,
+    ExtractFilesDialog,
+    ExtractToNamedFolder,
+    ExtractHere,
+    TestArchive,
+    AddArchiveDialog,
+    AddQuickZip,
+    AddQuick7z,
+}
+
+/// Une entrée du sous-menu contextuel "BloodyRAR >".
+@derive(Eq, Show)
+pub struct ContextMenuEntry {
+    pub verb: ShellVerb,
+    pub label: str,
+    pub cli_flag: str,
+}
+
+/// Métadonnées GPU et intégration Shell pour chaque couple OS / architecture.
+@derive(Eq, Show)
+pub struct PlatformTargetSpec {
+    pub target_triple: str,
+    pub gpu_backend: str,
+    pub shell_integration: str,
+    pub path_separator: str,
+}
+
+pub fn platform_spec(platform: TargetPlatform) -> PlatformTargetSpec {
+    match platform {
+        .WindowsX64 => PlatformTargetSpec {
+            target_triple: "x86_64-windows",
+            gpu_backend: "DirectX 12 / Vulkan (pkg/ui)",
+            shell_integration: "IExplorerCommand COM DLL + Sparse MSIX",
+            path_separator: "\\",
+        }
+        .WindowsArm64 => PlatformTargetSpec {
+            target_triple: "aarch64-windows",
+            gpu_backend: "DirectX 12 ARM64 (pkg/ui)",
+            shell_integration: "IExplorerCommand COM DLL (ARM64) + Sparse MSIX",
+            path_separator: "\\",
+        }
+        .MacOsArm64 => PlatformTargetSpec {
+            target_triple: "aarch64-macos",
+            gpu_backend: "Metal Apple Silicon (pkg/ui)",
+            shell_integration: "Finder Sync Extension (.appex) + Quick Actions",
+            path_separator: "/",
+        }
+        .MacOsX64 => PlatformTargetSpec {
+            target_triple: "x86_64-macos",
+            gpu_backend: "Metal Intel (pkg/ui)",
+            shell_integration: "Finder Sync Extension (.appex) + Quick Actions",
+            path_separator: "/",
+        }
+        .LinuxX64 => PlatformTargetSpec {
+            target_triple: "x86_64-linux",
+            gpu_backend: "Vulkan Wayland/XCB (pkg/ui)",
+            shell_integration: "KDE Dolphin ServiceMenu + Nautilus/Thunar",
+            path_separator: "/",
+        }
+        .LinuxArm64 => PlatformTargetSpec {
+            target_triple: "aarch64-linux",
+            gpu_backend: "Vulkan ARM64 Wayland/XCB (pkg/ui)",
+            shell_integration: "KDE Dolphin ServiceMenu + Nautilus/Thunar (ARM64)",
+            path_separator: "/",
+        }
+    }
+}
+
+/// Vérifie si le nom de fichier correspond à un format d'archive supporté.
+pub fn is_archive_name(name: str) -> bool {
+    name.ends_with(".zip") || name.ends_with(".ZIP")
+        || name.ends_with(".rar") || name.ends_with(".RAR")
+        || name.ends_with(".7z") || name.ends_with(".7Z")
+        || name.ends_with(".tar.gz") || name.ends_with(".tgz")
+        || name.ends_with(".tar.zst") || name.ends_with(".tzst")
+        || name.ends_with(".tar") || name.ends_with(".gz") || name.ends_with(".zst")
+}
+
+/// Retire l'extension d'archive pour nommer le dossier cible de "Extraire vers \"<Nom>\\\"".
+pub fn strip_archive_ext(name: str) -> str {
+    if name.ends_with(".tar.gz") {
+        return name[0..name.len() - 7].clone()
+    }
+    if name.ends_with(".tar.zst") {
+        return name[0..name.len() - 8].clone()
+    }
+    if name.ends_with(".zip") || name.ends_with(".ZIP")
+        || name.ends_with(".rar") || name.ends_with(".RAR")
+        || name.ends_with(".tgz") || name.ends_with(".tar")
+        || name.ends_with(".zst")
+    {
+        return name[0..name.len() - 4].clone()
+    }
+    if name.ends_with(".7z") || name.ends_with(".7Z") || name.ends_with(".gz") {
+        return name[0..name.len() - 3].clone()
+    }
+    if name.ends_with(".tzst") {
+        return name[0..name.len() - 5].clone()
+    }
+    name.clone()
+}
+
+/// Construit le sous-menu en cascade WinRAR adapté au séparateur de chemin de la plateforme.
+pub fn build_cascading_menu(target_name: str, is_dir: bool, platform: TargetPlatform) -> Vec<ContextMenuEntry> {
+    let spec = platform_spec(platform)
+    let sep = spec.path_separator
+
+    if !is_dir && is_archive_name(target_name) {
+        let folder = strip_archive_ext(target_name)
+        return [
+            ContextMenuEntry {
+                verb: .OpenWithBloodyRar,
+                label: "Ouvrir avec BloodyRAR",
+                cli_flag: "--open",
+            },
+            ContextMenuEntry {
+                verb: .ExtractFilesDialog,
+                label: "Extraire les fichiers...",
+                cli_flag: "--extract-dialog",
+            },
+            ContextMenuEntry {
+                verb: .ExtractToNamedFolder,
+                label: "Extraire vers \"${folder}${sep}\"",
+                cli_flag: "--extract-to-folder",
+            },
+            ContextMenuEntry {
+                verb: .ExtractHere,
+                label: "Extraire ici",
+                cli_flag: "--extract-here",
+            },
+            ContextMenuEntry {
+                verb: .TestArchive,
+                label: "Tester l'archive",
+                cli_flag: "--test",
+            },
+        ]
+    }
+
+    let base = target_name.clone()
+    [
+        ContextMenuEntry {
+            verb: .AddArchiveDialog,
+            label: "Ajouter à l'archive...",
+            cli_flag: "--add-dialog",
+        },
+        ContextMenuEntry {
+            verb: .AddQuickZip,
+            label: "Ajouter à \"${base}.zip\"",
+            cli_flag: "--quick-zip",
+        },
+        ContextMenuEntry {
+            verb: .AddQuick7z,
+            label: "Ajouter à \"${base}.7z\"",
+            cli_flag: "--quick-7z",
+        },
+    ]
+}
+
+/// Compatibilité directe pour le menu Windows 11 principal.
+pub fn build_win11_cascading_menu(target_name: str, is_dir: bool) -> Vec<ContextMenuEntry> {
+    build_cascading_menu(target_name, is_dir, .WindowsX64)
+}
+
+/// Construit la ligne de commande invoquée par l'extension Shell (Windows, macOS ou Linux).
+pub fn build_launch_command(exe_path: str, target_path: str, verb: ShellVerb) -> str {
+    let flag = match verb {
+        .OpenWithBloodyRar => "--open"
+        .ExtractFilesDialog => "--extract-dialog"
+        .ExtractToNamedFolder => "--extract-to-folder"
+        .ExtractHere => "--extract-here"
+        .TestArchive => "--test"
+        .AddArchiveDialog => "--add-dialog"
+        .AddQuickZip => "--quick-zip"
+        .AddQuick7z => "--quick-7z"
+    }
+    "\"${exe_path}\" ${flag} \"${target_path}\""
+}

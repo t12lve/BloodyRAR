@@ -1,0 +1,86 @@
+namespace bloodyrar_core
+
+test "CRC32 IEEE 802.3 sur 123456789" {
+    let bytes = std.bytes.of_str("123456789")
+    assert crc32_of(bytes) == 0xCBF43926u32
+}
+
+test "Zip-Slip bloque traversee, lecteur Windows, UNC et CON" {
+    let bad_traversal = try {
+        let _ = sanitize_entry_path("../../Windows/System32/evil.dll")?
+        false
+    } catch {
+        ArchiveError.UnsafePath { .. } => true
+        _ => false
+    }
+    assert bad_traversal
+
+    let bad_drive = try {
+        let _ = sanitize_entry_path("C:\\Users\\victim\\file.txt")?
+        false
+    } catch {
+        ArchiveError.UnsafePath { .. } => true
+        _ => false
+    }
+    assert bad_drive
+
+    let bad_unc = try {
+        let _ = sanitize_entry_path("\\\\server\\share\\file.txt")?
+        false
+    } catch {
+        ArchiveError.UnsafePath { .. } => true
+        _ => false
+    }
+    assert bad_unc
+
+    let bad_device = try {
+        let _ = sanitize_entry_path("folder/CON.txt")?
+        false
+    } catch {
+        ArchiveError.UnsafePath { .. } => true
+        _ => false
+    }
+    assert bad_device
+
+    let safe = sanitize_entry_path("Calques\\Paysage_2X\\ciel_hd.png")?
+    assert safe == "Calques/Paysage_2X/ciel_hd.png"
+}
+
+test "Compression et decompression Deflate, Gzip et Zstd" {
+    let text = "BloodyRAR Material 3 en Blood natif — moteur sans unsafe et sans GC."
+    let raw = std.bytes.of_str(text)
+
+    let z_packed = compress_entry(raw, .Zip, 6)
+    let z_unpacked = decompress_entry(z_packed, .Zip, 4096)?
+    assert z_unpacked == raw
+
+    let g_packed = compress_entry(raw, .TarGz, 6)
+    let g_unpacked = decompress_entry(g_packed, .TarGz, 4096)?
+    assert g_unpacked == raw
+
+    let zs_packed = compress_entry(raw, .TarZst, 3)
+    let zs_unpacked = decompress_entry(zs_packed, .TarZst, 4096)?
+    assert zs_unpacked == raw
+}
+
+test "Planification des volumes fractionnes WinRAR" {
+    assert plan_split_volumes(250_000_000, 100_000_000) == 3
+    assert plan_split_volumes(200_000_000, 100_000_000) == 2
+    assert plan_split_volumes(0, 100_000_000) == 1
+}
+
+test "Preparation d extraction validee CRC32 et Zip-Slip" {
+    let content = std.bytes.of_str("Calques Paysage 2X — Ok")
+    let crc = crc32_of(content)
+    let target = prepare_verified_extraction("/Users/studio/Extractions", "Calques/LISEZMOI.md", content, crc)?
+    assert target == "/Users/studio/Extractions/Calques/LISEZMOI.md"
+
+    let bad_crc = try {
+        let _ = prepare_verified_extraction("/Users/studio/Extractions", "Calques/LISEZMOI.md", content, 0u32)?
+        false
+    } catch {
+        ArchiveError.CrcMismatch { .. } => true
+        _ => false
+    }
+    assert bad_crc
+}

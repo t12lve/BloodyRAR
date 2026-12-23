@@ -1,0 +1,16 @@
+Package {
+    name: "bloodyrar_gui",
+    version: "1.0.0",
+    entry: "bloodyrar_gui.main",
+    deps: [
+        Dep { name: "bloodyrar_core", source: .Path { path: "../core" } },
+        Dep { name: "bloodyrar_shell", source: .Path { path: "../shell" } },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
+        Dep { name: "shader", source: .Blood },
+        Dep { name: "zip", source: .Blood },
+        Dep { name: "tar", source: .Blood },
+        Dep { name: "xz", source: .Blood },
+    ],
+}

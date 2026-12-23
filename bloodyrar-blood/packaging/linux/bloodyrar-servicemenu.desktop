@@ -1,0 +1,36 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/zip;application/x-rar;application/x-7z-compressed;application/x-tar;application/gzip;application/zstd;inode/directory;
+Actions=OpenBloodyRAR;ExtractDialog;ExtractFolder;ExtractHere;TestArchive;AddArchive;
+X-KDE-Submenu=BloodyRAR
+Icon=bloodyrar
+
+[Desktop Action OpenBloodyRAR]
+Name=Ouvrir avec BloodyRAR
+Icon=bloodyrar
+Exec=bloodyrar --open %f
+
+[Desktop Action ExtractDialog]
+Name=Extraire les fichiers...
+Icon=bloodyrar
+Exec=bloodyrar --extract-dialog %f
+
+[Desktop Action ExtractFolder]
+Name=Extraire vers le dossier de l'archive
+Icon=bloodyrar
+Exec=bloodyrar --extract-to-folder %f
+
+[Desktop Action ExtractHere]
+Name=Extraire ici
+Icon=bloodyrar
+Exec=bloodyrar --extract-here %f
+
+[Desktop Action TestArchive]
+Name=Tester l'archive
+Icon=bloodyrar
+Exec=bloodyrar --test %f
+
+[Desktop Action AddArchive]
+Name=Ajouter à l'archive...
+Icon=bloodyrar
+Exec=bloodyrar --add-dialog %F

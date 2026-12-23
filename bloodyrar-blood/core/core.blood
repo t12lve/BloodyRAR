@@ -1,0 +1,205 @@
+namespace bloodyrar_core
+
+/// Formats d'archives pris en charge par BloodyRAR (fork Blood de BloodyRAR).
+@derive(Copy, Eq, Show)
+pub enum ArchiveFormat {
+    Zip,
+    Rar,
+    SevenZ,
+    TarGz,
+    TarZst,
+    Tar,
+}
+
+/// Politique de remplacement WinRAR lors de l'extraction.
+@derive(Copy, Eq, Show)
+pub enum OverwritePolicy {
+    Ask,
+    OverwriteAll,
+    SkipExisting,
+    AutoRename,
+}
+
+/// Erreurs typées sans bloc unsafe ni exception cachée.
+@derive(Eq, Show)
+pub enum ArchiveError {
+    UnsafePath { path: str, reason: str },
+    CrcMismatch { entry: str, expected: u32, actual: u32 },
+    EmptyArchiveName,
+    CompressionFailed,
+    LockedArchive,
+}
+
+/// Options de la boîte d'extraction WinRAR.
+pub struct ExtractOptions {
+    pub destination: str,
+    pub overwrite: OverwritePolicy = .Ask,
+    pub keep_broken_files: bool = false,
+    pub create_subfolder: bool = true,
+    pub open_explorer_after: bool = true,
+}
+
+/// Options de création d'archive WinRAR (volumes, SFX, solide, verrouillage).
+pub struct CreateOptions {
+    pub archive_name: str,
+    pub format: ArchiveFormat = .Zip,
+    pub level: u8 = 6,
+    pub solid: bool = false,
+    pub sfx: bool = false,
+    pub lock_archive: bool = false,
+    pub recovery_percent: u8 = 3,
+    pub split_volume_bytes: u64 = 0,
+    pub comment: str = "",
+}
+
+fn is_reserved_windows_name(segment: str) -> bool {
+    let parts = segment.split(".")
+    let base = if parts.len() > 0 { parts[0] } else { segment }
+    base == "CON" || base == "con"
+        || base == "PRN" || base == "prn"
+        || base == "AUX" || base == "aux"
+        || base == "NUL" || base == "nul"
+        || base == "COM1" || base == "com1"
+        || base == "COM2" || base == "com2"
+        || base == "COM3" || base == "com3"
+        || base == "LPT1" || base == "lpt1"
+        || base == "LPT2" || base == "lpt2"
+}
+
+/// Protection Zip-Slip inspirée de BloodyRAR-core/src/security.rs :
+/// interdit "..", lettres de lecteur Windows, chemins UNC, octets NUL et périphériques réservés.
+pub fn sanitize_entry_path(raw: str) -> str fails { ArchiveError } {
+    if raw.is_empty() {
+        fail .UnsafePath { path: raw.clone(), reason: "Chemin vide interdit" }
+    }
+    for i in 0..raw.len() {
+        if raw.byte(i) == 0 {
+            fail .UnsafePath { path: raw.clone(), reason: "Caractère NUL interdit" }
+        }
+    }
+    if raw.starts_with("\\\\") || raw.starts_with("//") {
+        fail .UnsafePath { path: raw.clone(), reason: "Chemin réseau UNC interdit" }
+    }
+    if raw.len() >= 2 && raw.byte(1) == 58 {
+        // ':' == 58 (ex: C:\...)
+        fail .UnsafePath { path: raw.clone(), reason: "Lettre de lecteur absolue interdite" }
+    }
+
+    let unified = raw.replace("\\", "/")
+    let raw_segments = unified.split("/")
+    let clean: Vec<str> = []
+
+    for seg in raw_segments {
+        if seg.is_empty() {
+            continue
+        }
+        if seg == "." || seg == ".." {
+            fail .UnsafePath { path: raw.clone(), reason: "Traversée de répertoire bloquée (Zip-Slip)" }
+        }
+        if is_reserved_windows_name(seg) {
+            fail .UnsafePath { path: raw.clone(), reason: "Nom de périphérique Windows réservé" }
+        }
+        clean.push(seg.clone())
+    }
+
+    if clean.is_empty() {
+        fail .UnsafePath { path: raw.clone(), reason: "Aucun segment de chemin valide" }
+    }
+
+    std.text.join(clean, "/")
+}
+
+/// Calcul CRC32 IEEE 802.3 natif (table SIMD/fast de std.hash).
+pub fn crc32_of(data: [u8]) -> u32 {
+    std.hash.crc32(data)
+}
+
+/// Vérifie la somme CRC32 d'une entrée extraite (fonction WinRAR "Tester l'archive").
+pub fn verify_entry_integrity(name: str, data: [u8], expected_crc: u32) -> () fails { ArchiveError } {
+    let actual = std.hash.crc32(data)
+    if actual != expected_crc {
+        fail .CrcMismatch { entry: name.clone(), expected: expected_crc, actual }
+    }
+}
+
+/// Compression pure Blood via std.compress (Deflate, Gzip, Zstd).
+pub fn compress_entry(data: [u8], format: ArchiveFormat, level: u8) -> Vec<u8> {
+    match format {
+        .Zip => std.compress.deflate.deflate_level(data, level)
+        .TarGz => std.compress.gzip.compress_level(data, level)
+        .TarZst => std.compress.zstd.compress(data)
+        .Rar | .SevenZ | .Tar => std.compress.deflate.deflate_level(data, level)
+    }
+}
+
+/// Décompression bornée pure Blood (protège contre les zip bombs via max_out).
+pub fn decompress_entry(data: [u8], format: ArchiveFormat, max_out: u64) -> Vec<u8> fails { ArchiveError } {
+    match format {
+        .Zip | .Rar | .SevenZ | .Tar => {
+            try { std.compress.deflate.inflate_raw(data, max_out)? }
+            catch { _ => fail .CompressionFailed }
+        }
+        .TarGz => {
+            try { std.compress.gzip.decompress(data, max_out)? }
+            catch { _ => fail .CompressionFailed }
+        }
+        .TarZst => {
+            try { std.compress.zstd.decompress(data, max_out)? }
+            catch { _ => fail .CompressionFailed }
+        }
+    }
+}
+
+/// Calcule le nombre de volumes WinRAR (.part01, .part02...) pour une taille donnée.
+pub fn plan_split_volumes(total_bytes: u64, volume_bytes: u64) -> u64 {
+    if total_bytes == 0 || volume_bytes == 0 {
+        return 1
+    }
+    let full = total_bytes / volume_bytes
+    if total_bytes % volume_bytes == 0 { full } else { full + 1 }
+}
+
+/// Effet abstrait d'écriture d'archive (permet le test pur VM sans effet hôte).
+pub service ArchiveStore {
+    fn write_entry(path: str, payload: [u8]) -> () fails { ArchiveError }
+}
+
+/// Implémentation disque native (Windows, macOS, Linux x64/ARM64).
+pub layer DiskStore: ArchiveStore needs { std.sys.Fs } {
+    fn write_entry(path: str, payload: [u8]) -> () fails { ArchiveError } {
+        let bytes: Vec<u8> = []
+        for i in 0..payload.len() {
+            bytes.push(payload[i])
+        }
+        try { std.sys.Fs.write(path, bytes)? }
+        catch { std.sys.IoError { .. } => fail .CompressionFailed }
+    }
+}
+
+/// Valide Zip-Slip + intégrité CRC32 et résout le chemin de sortie sécurisé (100% pur).
+pub fn prepare_verified_extraction(
+    base_dir: str,
+    raw_entry_path: str,
+    payload: [u8],
+    expected_crc: u32,
+) -> str fails { ArchiveError } {
+    let safe_rel = sanitize_entry_path(raw_entry_path)?
+    verify_entry_integrity(safe_rel, payload, expected_crc)?
+    if base_dir.ends_with("/") || base_dir.ends_with("\\") {
+        "${base_dir}${safe_rel}"
+    } else {
+        "${base_dir}/${safe_rel}"
+    }
+}
+
+/// Extrait une entrée après validation Zip-Slip + CRC32 vers le service `ArchiveStore`.
+pub fn extract_verified_entry(
+    base_dir: str,
+    raw_entry_path: str,
+    payload: [u8],
+    expected_crc: u32,
+) -> str needs { ArchiveStore } fails { ArchiveError } {
+    let out_path = prepare_verified_extraction(base_dir, raw_entry_path, payload, expected_crc)?
+    ArchiveStore.write_entry(out_path, payload)?
+    out_path
+}

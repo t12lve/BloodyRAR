@@ -1,0 +1,9 @@
+Package {
+    name: "bloodyrar_cli",
+    version: "1.0.0",
+    entry: "bloodyrar_cli.main",
+    deps: [
+        Dep { name: "bloodyrar_core", source: .Path { path: "../core" } },
+        Dep { name: "bloodyrar_shell", source: .Path { path: "../shell" } },
+    ],
+}
