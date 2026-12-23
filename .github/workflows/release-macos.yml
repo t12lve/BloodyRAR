@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to attach native macOS installers to (e.g. v2.0.0)"
+        description: "Existing release tag to attach native macOS installers to (e.g. v2.0.1)"
         required: true
         type: string
 

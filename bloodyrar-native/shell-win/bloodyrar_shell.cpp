@@ -1,4 +1,4 @@
-// BloodyRAR 2.0.0 — Native Windows 11 File Explorer Primary Context Menu Extension
+// BloodyRAR 2.0.1 — Native Windows 11 File Explorer Primary Context Menu Extension
 // Implements IExplorerCommand + IEnumExplorerCommand + IClassFactory in pure Win32 C++ (zero external CRT DLLs).
 // Registered via Sparse MSIX (windows.fileExplorerContextMenus + windows.comServer) so "BloodyRAR >"
 // appears directly in the Windows 11 primary right-click menu right above "Afficher d'autres options".

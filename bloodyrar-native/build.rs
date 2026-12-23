@@ -12,7 +12,7 @@ fn main() {
         res.set_manifest(
             r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity version="2.0.0.0" processorArchitecture="*" name="BloodyRAR.Desktop" type="win32"/>
+  <assemblyIdentity version="2.0.1.0" processorArchitecture="*" name="BloodyRAR.Desktop" type="win32"/>
   <description>BloodyRAR Native GPU Archiver</description>
   <dependency>
     <dependentAssembly>

@@ -1,6 +1,11 @@
 use std::path::PathBuf;
 #[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+#[cfg(target_os = "windows")]
 use std::process::Command;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone)]
 pub struct ShellIntegrationStatus {
@@ -14,11 +19,13 @@ pub fn inspect_shell_integration() -> ShellIntegrationStatus {
     {
         let hklm_ok = Command::new("reg")
             .args(["query", r"HKLM\Software\Classes\*\shell\BloodyRAR"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
         let hkcu_ok = Command::new("reg")
             .args(["query", r"HKCU\Software\Classes\*\shell\BloodyRAR"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
@@ -28,9 +35,14 @@ pub fn inspect_shell_integration() -> ShellIntegrationStatus {
             .args([
                 "-NoProfile",
                 "-NonInteractive",
+                "-InputFormat",
+                "None",
+                "-WindowStyle",
+                "Hidden",
                 "-Command",
-                "if (Get-AppxPackage -Name 'BloodyRAR.Shell' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }",
+                "$ProgressPreference='SilentlyContinue'; if (Get-AppxPackage -Name 'BloodyRAR.Shell' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }",
             ])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
@@ -99,15 +111,21 @@ pub fn register_shell_integration() -> Result<String, String> {
             let status = Command::new("powershell")
                 .args([
                     "-NoProfile",
+                    "-NonInteractive",
+                    "-InputFormat",
+                    "None",
+                    "-WindowStyle",
+                    "Hidden",
                     "-ExecutionPolicy",
                     "Bypass",
                     "-Command",
                     &format!(
-                        "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"{}\" -InstallDir \"{}\"'",
+                        "$ProgressPreference='SilentlyContinue'; Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\" -InstallDir \"{}\"'",
                         ps_script.display(),
                         dir.display()
                     ),
                 ])
+                .creation_flags(CREATE_NO_WINDOW)
                 .status()
                 .map_err(|e| format!("Échec du lancement PowerShell : {e}"))?;
             if status.success() {
@@ -125,6 +143,7 @@ pub fn register_shell_integration() -> Result<String, String> {
         for (k, n, v) in cmds {
             let _ = Command::new("reg")
                 .args(["add", k, "/v", n, "/d", v, "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
         let verbs: &[(&str, &str, String)] = &[
@@ -138,9 +157,9 @@ pub fn register_shell_integration() -> Result<String, String> {
         for (sub, label, cmd) in verbs {
             let key = format!(r"HKCU\Software\Classes\*\shell\BloodyRAR\shell\{sub}");
             let cmd_key = format!(r"{key}\command");
-            let _ = Command::new("reg").args(["add", &key, "/v", "MUIVerb", "/d", label, "/f"]).status();
-            let _ = Command::new("reg").args(["add", &key, "/v", "Icon", "/d", &icon_val, "/f"]).status();
-            let _ = Command::new("reg").args(["add", &cmd_key, "/ve", "/d", cmd, "/f"]).status();
+            let _ = Command::new("reg").args(["add", &key, "/v", "MUIVerb", "/d", label, "/f"]).creation_flags(CREATE_NO_WINDOW).status();
+            let _ = Command::new("reg").args(["add", &key, "/v", "Icon", "/d", &icon_val, "/f"]).creation_flags(CREATE_NO_WINDOW).status();
+            let _ = Command::new("reg").args(["add", &cmd_key, "/ve", "/d", cmd, "/f"]).creation_flags(CREATE_NO_WINDOW).status();
         }
         Ok("Menu contextuel classique enregistré dans HKCU.".into())
     }
@@ -194,19 +213,26 @@ pub fn unregister_shell_integration() -> Result<String, String> {
             let _ = Command::new("powershell")
                 .args([
                     "-NoProfile",
+                    "-NonInteractive",
+                    "-InputFormat",
+                    "None",
+                    "-WindowStyle",
+                    "Hidden",
                     "-ExecutionPolicy",
                     "Bypass",
                     "-Command",
                     &format!(
-                        "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"{}\" -InstallDir \"{}\" -Uninstall'",
+                        "$ProgressPreference='SilentlyContinue'; Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\" -InstallDir \"{}\" -Uninstall'",
                         ps_script.display(),
                         dir.display()
                     ),
                 ])
+                .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
         let _ = Command::new("reg")
             .args(["delete", r"HKCU\Software\Classes\*\shell\BloodyRAR", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         Ok("Intégration menu contextuel supprimée.".into())
     }
@@ -230,6 +256,7 @@ pub fn unregister_shell_integration() -> Result<String, String> {
 pub fn restart_windows_explorer() {
     let _ = Command::new("cmd")
         .args(["/C", "taskkill /f /im explorer.exe && start explorer.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn();
 }
 

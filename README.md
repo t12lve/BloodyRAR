@@ -26,9 +26,9 @@ Tous les exécutables et installeurs sont publiés sur [**Releases**](https://gi
 
 | OS | Installeurs Desktop 100 % Natifs GPU (zéro WebView) | CLI Blood 0.0.19 & Packs |
 | :--- | :--- | :--- |
-| **Windows 10/11 (x64)** | `BloodyRAR-2.0.0-windows-x64-setup.exe` *(NSIS FR/EN — installe `BloodyRAR.exe` GPU natif + **`bloodyrar_shell.dll` COM `IExplorerCommand` + `BloodyRAR_Shell.msix`** pour le **menu contextuel principal Windows 11** + menu classique Explorer + associations `.zip`/`.rar`/`.7z`/`.tar`/`.gz`/`.zst`)* | `BloodyRAR-2.0.0-windows-x64-portable.zip` *(GUI + CLI + COM DLL + Sparse MSIX + `register-windows-shell.ps1`)*<br>`bloodyrar-win-x64.exe` *(CLI pur Blood PE32+)* |
-| **Linux (x64 & ARM64)** | `BloodyRAR-2.0.0-linux-amd64.deb` *(Debian / Ubuntu + ServiceMenu KDE Dolphin)*<br>`BloodyRAR-2.0.0-1.x86_64.rpm` *(Fedora / RHEL / openSUSE)*<br>`BloodyRAR-2.0.0-linux-x64-portable.tar.gz` *(portable natif)* | `bloodyrar-linux-x64` · `bloodyrar-linux-arm64`<br>`libbloodyrar_shell-linux-x64.so` + `bloodyrar_shell.h`<br>`install-linux.sh` |
-| **macOS (Apple Silicon & Intel)** | `BloodyRAR-2.0.0-macos-universal.dmg` *(Apple Silicon M1–M4 + Intel)*<br>`BloodyRAR-2.0.0-macos-universal.pkg` *(paquet `.pkg`)* | `BloodyRAR-macos-installer.tar.gz` *(installeur universel `install-macos.command` ARM64/x64 via Apple Clang + `BloodyRAR.icns`)* |
+| **Windows 10/11 (x64)** | `BloodyRAR-2.0.1-windows-x64-setup.exe` *(NSIS FR/EN — installe `BloodyRAR.exe` GPU natif + **`bloodyrar_shell.dll` COM `IExplorerCommand` + `BloodyRAR_Shell.msix`** pour le **menu contextuel principal Windows 11** + menu classique Explorer + associations `.zip`/`.rar`/`.7z`/`.tar`/`.gz`/`.zst`)* | `BloodyRAR-2.0.1-windows-x64-portable.zip` *(GUI + CLI + COM DLL + Sparse MSIX + `register-windows-shell.ps1`)*<br>`bloodyrar-win-x64.exe` *(CLI pur Blood PE32+)* |
+| **Linux (x64 & ARM64)** | `BloodyRAR-2.0.1-linux-amd64.deb` *(Debian / Ubuntu + ServiceMenu KDE Dolphin)*<br>`BloodyRAR-2.0.1-1.x86_64.rpm` *(Fedora / RHEL / openSUSE)*<br>`BloodyRAR-2.0.1-linux-x64-portable.tar.gz` *(portable natif)* | `bloodyrar-linux-x64` · `bloodyrar-linux-arm64`<br>`libbloodyrar_shell-linux-x64.so` + `bloodyrar_shell.h`<br>`install-linux.sh` |
+| **macOS (Apple Silicon & Intel)** | `BloodyRAR-2.0.1-macos-universal.dmg` *(Apple Silicon M1–M4 + Intel)*<br>`BloodyRAR-2.0.1-macos-universal.pkg` *(paquet `.pkg`)* | `BloodyRAR-macos-installer.tar.gz` *(installeur universel `install-macos.command` ARM64/x64 via Apple Clang + `BloodyRAR.icns`)* |
 
 ---
 

@@ -1,6 +1,6 @@
-; BloodyRAR 2.0.0 — Pure Native Windows x64 Setup Installer (NSIS, Zero-Tauri / Zero-WebView)
+; BloodyRAR 2.0.1 — Pure Native Windows x64 Setup Installer (NSIS, Zero-Tauri / Zero-WebView)
 ; Installs BloodyRAR.exe (Native GPU App), bloodyrar-cli.exe (Blood 0.0.19), bloodyrar_shell.dll (Win11 COM),
-; BloodyRAR_Shell.msix (Win11 Primary Context Menu) + Classic Explorer Context Menu + Associations + Auto-Updater.
+; BloodyRAR_Shell.msix (Win11 Primary Context Menu) + Native Classic Explorer Context Menu + Associations + Auto-Updater.
 
 Unicode true
 !include "MUI2.nsh"
@@ -8,11 +8,12 @@ Unicode true
 
 !define APP_NAME "BloodyRAR"
 !ifndef APP_VERSION
-  !define APP_VERSION "2.0.0"
+  !define APP_VERSION "2.0.1"
 !endif
 !define APP_PUBLISHER "t12lve / BloodyRAR"
 !define APP_URL "https://github.com/t12lve/BloodyRAR"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BloodyRAR"
+!define CMDSTORE_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell"
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "BloodyRAR-${APP_VERSION}-windows-x64-setup.exe"
@@ -45,7 +46,9 @@ Section "BloodyRAR (Application Native GPU + Menu Contextuel Windows 11)" SecMai
   SetOutPath "$INSTDIR"
 
   ; Close any running instance cleanly before upgrading
-  nsExec::ExecToStack 'taskkill /IM BloodyRAR.exe /F'
+  nsExec::ExecToStack /TIMEOUT=5000 'taskkill /IM BloodyRAR.exe /F'
+  Pop $0
+  Pop $1
 
   ; Core native binaries & Windows 11 COM Shell Extension
   File "BloodyRAR.exe"
@@ -76,9 +79,66 @@ Section "BloodyRAR (Application Native GPU + Menu Contextuel Windows 11)" SecMai
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
 
-  ; Register BOTH Windows 11 Primary Context Menu (Sparse MSIX + IExplorerCommand) AND Classic Context Menu (CommandStore)
-  DetailPrint "Enregistrement du menu contextuel Windows 11 et du menu classique Explorer..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR"'
+  ; 1. Native instant Classic Explorer Context Menu via HKLM CommandStore (zero PowerShell wait!)
+  DetailPrint "Enregistrement du menu contextuel Explorer et des associations..."
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.Open" "" "Ouvrir avec BloodyRAR"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.Open" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.Open\command" "" '"$INSTDIR\BloodyRAR.exe" --open "%1"'
+
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractDialog" "" "Extraire les fichiers..."
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractDialog" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractDialog\command" "" '"$INSTDIR\BloodyRAR.exe" --extract-dialog "%1"'
+
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractFolder" "" "Extraire vers un dossier"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractFolder" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractFolder\command" "" '"$INSTDIR\BloodyRAR.exe" --extract-to-folder "%1"'
+
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractHere" "" "Extraire ici"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractHere" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractHere\command" "" '"$INSTDIR\BloodyRAR.exe" --extract-here "%1"'
+
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.Test" "" "Tester l'archive (CRC32)"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.Test" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.Test\command" "" '"$INSTDIR\BloodyRAR.exe" --test "%1"'
+
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.AddDialog" "" "Ajouter à l'archive..."
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.AddDialog" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.AddDialog\command" "" '"$INSTDIR\BloodyRAR.exe" --add-dialog "%1"'
+
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.QuickZip" "" "Compresser en .zip (BloodyRAR)"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.QuickZip" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "${CMDSTORE_KEY}\BloodyRAR.QuickZip\command" "" '"$INSTDIR\BloodyRAR.exe" --quick-zip "%1"'
+
+  ; Cascading BloodyRAR menu on all files (*), folders, and folder backgrounds
+  WriteRegStr HKLM "Software\Classes\*\shell\BloodyRAR" "MUIVerb" "BloodyRAR"
+  WriteRegStr HKLM "Software\Classes\*\shell\BloodyRAR" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "Software\Classes\*\shell\BloodyRAR" "SubCommands" "BloodyRAR.Open;BloodyRAR.ExtractDialog;BloodyRAR.ExtractFolder;BloodyRAR.ExtractHere;BloodyRAR.Test;BloodyRAR.AddDialog;BloodyRAR.QuickZip"
+
+  WriteRegStr HKLM "Software\Classes\Directory\shell\BloodyRAR" "MUIVerb" "BloodyRAR"
+  WriteRegStr HKLM "Software\Classes\Directory\shell\BloodyRAR" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "Software\Classes\Directory\shell\BloodyRAR" "SubCommands" "BloodyRAR.AddDialog;BloodyRAR.QuickZip;BloodyRAR.Open"
+
+  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\BloodyRAR" "MUIVerb" "Ouvrir BloodyRAR ici"
+  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\BloodyRAR" "Icon" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\BloodyRAR\command" "" '"$INSTDIR\BloodyRAR.exe" "%V"'
+
+  ; File associations (OpenWithProgids)
+  WriteRegStr HKLM "Software\Classes\BloodyRAR.Archive" "" "Archive BloodyRAR"
+  WriteRegStr HKLM "Software\Classes\BloodyRAR.Archive\DefaultIcon" "" "$INSTDIR\BloodyRAR.exe,0"
+  WriteRegStr HKLM "Software\Classes\BloodyRAR.Archive\shell\open\command" "" '"$INSTDIR\BloodyRAR.exe" --open "%1"'
+  WriteRegStr HKLM "Software\Classes\.zip\OpenWithProgids" "BloodyRAR.Archive" ""
+  WriteRegStr HKLM "Software\Classes\.rar\OpenWithProgids" "BloodyRAR.Archive" ""
+  WriteRegStr HKLM "Software\Classes\.7z\OpenWithProgids" "BloodyRAR.Archive" ""
+  WriteRegStr HKLM "Software\Classes\.tar\OpenWithProgids" "BloodyRAR.Archive" ""
+  WriteRegStr HKLM "Software\Classes\.gz\OpenWithProgids" "BloodyRAR.Archive" ""
+  WriteRegStr HKLM "Software\Classes\.tgz\OpenWithProgids" "BloodyRAR.Archive" ""
+  WriteRegStr HKLM "Software\Classes\.zst\OpenWithProgids" "BloodyRAR.Archive" ""
+  WriteRegStr HKLM "Software\Classes\.tzst\OpenWithProgids" "BloodyRAR.Archive" ""
+
+  ; 2. Register Windows 11 Primary Context Menu (Sparse MSIX + IExplorerCommand) with -InputFormat None & hard timeout
+  DetailPrint "Enregistrement du menu principal Windows 11 (Sparse MSIX)..."
+  nsExec::ExecToLog /TIMEOUT=20000 'powershell.exe -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly'
+  Pop $0
 
   ; Notify Windows Shell immediately
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
@@ -86,10 +146,34 @@ SectionEnd
 
 Section "Uninstall"
   SetRegView 64
-  nsExec::ExecToStack 'taskkill /IM BloodyRAR.exe /F'
+  nsExec::ExecToStack /TIMEOUT=5000 'taskkill /IM BloodyRAR.exe /F'
+  Pop $0
+  Pop $1
 
-  ; Unregister Windows 11 Sparse MSIX + Classic Explorer Context Menu + Associations
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -Uninstall'
+  ; Unregister Windows 11 Sparse MSIX with hard timeout
+  nsExec::ExecToLog /TIMEOUT=15000 'powershell.exe -NoProfile -NonInteractive -InputFormat None -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\register-windows-shell.ps1" -InstallDir "$INSTDIR" -MsixOnly -Uninstall'
+  Pop $0
+
+  ; Clean Classic Context Menu & File Associations natively in NSIS
+  DeleteRegKey HKLM "Software\Classes\*\shell\BloodyRAR"
+  DeleteRegKey HKLM "Software\Classes\Directory\shell\BloodyRAR"
+  DeleteRegKey HKLM "Software\Classes\Directory\Background\shell\BloodyRAR"
+  DeleteRegKey HKLM "Software\Classes\BloodyRAR.Archive"
+  DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.Open"
+  DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractDialog"
+  DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractFolder"
+  DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.ExtractHere"
+  DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.Test"
+  DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.AddDialog"
+  DeleteRegKey HKLM "${CMDSTORE_KEY}\BloodyRAR.QuickZip"
+  DeleteRegValue HKLM "Software\Classes\.zip\OpenWithProgids" "BloodyRAR.Archive"
+  DeleteRegValue HKLM "Software\Classes\.rar\OpenWithProgids" "BloodyRAR.Archive"
+  DeleteRegValue HKLM "Software\Classes\.7z\OpenWithProgids" "BloodyRAR.Archive"
+  DeleteRegValue HKLM "Software\Classes\.tar\OpenWithProgids" "BloodyRAR.Archive"
+  DeleteRegValue HKLM "Software\Classes\.gz\OpenWithProgids" "BloodyRAR.Archive"
+  DeleteRegValue HKLM "Software\Classes\.tgz\OpenWithProgids" "BloodyRAR.Archive"
+  DeleteRegValue HKLM "Software\Classes\.zst\OpenWithProgids" "BloodyRAR.Archive"
+  DeleteRegValue HKLM "Software\Classes\.tzst\OpenWithProgids" "BloodyRAR.Archive"
 
   Delete "$DESKTOP\BloodyRAR.lnk"
   RMDir /r "$SMPROGRAMS\BloodyRAR"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Packages BloodyRAR 2.0.0 Native GPU App + Blood 0.0.19 CLI into native Linux .deb, .rpm, and portable .tar.gz
-VERSION="${1:-2.0.0}"
+# Packages BloodyRAR 2.0.1 Native GPU App + Blood 0.0.19 CLI into native Linux .deb, .rpm, and portable .tar.gz
+VERSION="${1:-2.0.1}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 APP_BIN="${ROOT_DIR}/bloodyrar-native/target/release/BloodyRAR"
 CLI_BIN="${ROOT_DIR}/bloodyrar-blood/dist/bloodyrar-linux-x64"

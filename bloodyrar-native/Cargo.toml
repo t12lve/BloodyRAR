@@ -1,6 +1,6 @@
 [package]
 name = "bloodyrar"
-version = "2.0.0"
+version = "2.0.1"
 description = "BloodyRAR — Archiveur WinRAR 100% natif GPU (Dracula) avec menu contextuel Windows 11 / Linux / macOS et mise à jour automatique"
 authors = ["t12lve"]
 license = "MIT"

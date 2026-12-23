@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v2.0.0)"
+        description: "Release tag to publish (e.g. v2.0.1)"
         required: true
         type: string
 
@@ -356,6 +356,42 @@ jobs:
           if (-not $setupExe) { throw "NSIS setup .exe not produced" }
           & signtool.exe sign /fd SHA256 /f $pfxPath /p "BloodyRAR2026!" $setupExe.FullName
           Copy-Item -LiteralPath $setupExe.FullName -Destination $assetDir -Force
+
+          # 4b. Live non-hanging silent install + registry + synchronous uninstall smoke test on windows-latest
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $instProc = Start-Process -FilePath $setupExe.FullName -ArgumentList "/S" -PassThru
+          if (-not $instProc.WaitForExit(45000)) {
+            Stop-Process -Id $instProc.Id -Force -ErrorAction SilentlyContinue
+            throw "NSIS installer hung (>45s)!"
+          }
+          $sw.Stop()
+          if ($instProc.ExitCode -ne 0) { throw "NSIS silent install failed ($($instProc.ExitCode))" }
+          Write-Host "NSIS silent install completed in $([math]::Round($sw.Elapsed.TotalSeconds, 2))s"
+
+          foreach ($req in @(
+            "C:\Program Files\BloodyRAR\BloodyRAR.exe",
+            "C:\Program Files\BloodyRAR\bloodyrar-cli.exe",
+            "C:\Program Files\BloodyRAR\bloodyrar_shell.dll",
+            "C:\Program Files\BloodyRAR\BloodyRAR_Shell.msix",
+            "C:\Program Files\BloodyRAR\Uninstall.exe"
+          )) {
+            if (-not (Test-Path -LiteralPath $req)) { throw "Installed file missing: $req" }
+          }
+          if (-not (Test-Path "HKLM:\Software\Classes\*\shell\BloodyRAR")) { throw "Classic file context menu registry key missing!" }
+          if (-not (Test-Path "HKLM:\Software\Classes\Directory\shell\BloodyRAR")) { throw "Classic folder context menu registry key missing!" }
+          if (-not (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell\BloodyRAR.ExtractFolder")) { throw "CommandStore verb missing!" }
+
+          $uninstSw = [System.Diagnostics.Stopwatch]::StartNew()
+          $uninstProc = Start-Process -FilePath "C:\Program Files\BloodyRAR\Uninstall.exe" -ArgumentList "/S _?=C:\Program Files\BloodyRAR" -PassThru
+          if (-not $uninstProc.WaitForExit(30000)) {
+            Stop-Process -Id $uninstProc.Id -Force -ErrorAction SilentlyContinue
+            throw "NSIS uninstaller hung (>30s)!"
+          }
+          $uninstSw.Stop()
+          if ($uninstProc.ExitCode -ne 0) { throw "NSIS silent uninstall failed ($($uninstProc.ExitCode))" }
+          if (Test-Path "HKLM:\Software\Classes\*\shell\BloodyRAR") { throw "Classic menu key not removed by uninstaller!" }
+          Remove-Item -LiteralPath "C:\Program Files\BloodyRAR" -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host "NSIS silent install + registry + uninstall smoke test PASSED in $([math]::Round($uninstSw.Elapsed.TotalSeconds, 2))s!"
 
           # 5. Build Portable Windows x64 ZIP (GUI + CLI + Win11 COM DLL + Signed Sparse MSIX + Shell script)
           $portableStage = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-portable"
