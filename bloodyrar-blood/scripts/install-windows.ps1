@@ -1,11 +1,11 @@
-# BloodyRAR 1.1.0 — Installeur Windows x64 (CLI Blood 0.0.19 + Menu contextuel Explorer sans UAC)
+# BloodyRAR 2.0.0 — Installeur Windows x64 (CLI Blood 0.0.19 + Menu contextuel Explorer sans UAC)
 param(
     [string]$InstallDir = "$env:LOCALAPPDATA\Programs\BloodyRAR",
     [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
-$Version = "1.1.0"
+$Version = "2.0.0"
 $Repo = "t12lve/BloodyRAR"
 
 if ($Uninstall) {

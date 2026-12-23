@@ -217,15 +217,15 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() == 0 {
-            return write_line("BloodyRAR 1.1.0 (Blood 0.0.19) — Usage: bloodyrar [--list|--test|--extract-here|--extract-to-folder|--extract|--quick-zip|--zip|--menu|--crc32|--sanitize|--version|--help] <cible>\n")
+            return write_line("BloodyRAR 2.0.0 (Blood 0.0.19) — Usage: bloodyrar [--list|--test|--extract-here|--extract-to-folder|--extract|--quick-zip|--zip|--menu|--crc32|--sanitize|--version|--help] <cible>\n")
         }
 
         let cmd = args[0]
         if cmd == "--version" || cmd == "-V" {
-            return write_line("BloodyRAR 1.1.0 (Blood 0.0.19)\n")
+            return write_line("BloodyRAR 2.0.0 (Blood 0.0.19)\n")
         }
         if cmd == "--help" || cmd == "-h" {
-            return write_line("BloodyRAR 1.1.0 (Blood 0.0.19) — Archiveur natif pur Blood:\n  --list <archive.zip>              Liste les entrées d'une archive ZIP\n  --test <archive|fichier>          Vérifie l'intégrité CRC32 + Zip-Slip (ZIP ou fichier)\n  --extract-here <archive.zip>      Extrait l'archive ZIP dans le dossier courant\n  --extract-to-folder <archive.zip> Extrait dans un sous-dossier au nom de l'archive\n  --extract <archive.zip> <dossier> Extrait dans le dossier de destination choisi\n  --quick-zip <fichier|dossier>     Compresse rapidement en <nom>.zip (Deflate)\n  --zip <sortie.zip> <entrees...>   Crée une archive ZIP à partir d'un ou plusieurs chemins\n  --menu <nom>                      Affiche le sous-menu contextuel Windows 11\n  --menu-posix <nom>                Affiche le sous-menu contextuel macOS / Linux\n  --crc32 <texte>                   Calcule le CRC32 IEEE 802.3 d'une chaîne\n  --sanitize <chemin>               Vérifie un chemin d'entrée contre Zip-Slip\n  --version                         Affiche la version\n")
+            return write_line("BloodyRAR 2.0.0 (Blood 0.0.19) — Archiveur natif pur Blood:\n  --list <archive.zip>              Liste les entrées d'une archive ZIP\n  --test <archive|fichier>          Vérifie l'intégrité CRC32 + Zip-Slip (ZIP ou fichier)\n  --extract-here <archive.zip>      Extrait l'archive ZIP dans le dossier courant\n  --extract-to-folder <archive.zip> Extrait dans un sous-dossier au nom de l'archive\n  --extract <archive.zip> <dossier> Extrait dans le dossier de destination choisi\n  --quick-zip <fichier|dossier>     Compresse rapidement en <nom>.zip (Deflate)\n  --zip <sortie.zip> <entrees...>   Crée une archive ZIP à partir d'un ou plusieurs chemins\n  --menu <nom>                      Affiche le sous-menu contextuel Windows 11\n  --menu-posix <nom>                Affiche le sous-menu contextuel macOS / Linux\n  --crc32 <texte>                   Calcule le CRC32 IEEE 802.3 d'une chaîne\n  --sanitize <chemin>               Vérifie un chemin d'entrée contre Zip-Slip\n  --version                         Affiche la version\n")
         }
 
         let target = if args.len() > 1 { args[1] } else { "Calques Paysage 2X.zip" }

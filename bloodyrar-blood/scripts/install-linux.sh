@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# BloodyRAR 1.1.0 — Installeur natif Linux (x86_64 & ARM64)
+# BloodyRAR 2.0.0 — Installeur natif Linux (x86_64 & ARM64)
 # Installe le binaire Blood 0.0.19, l'icône Nano Banana et le menu contextuel Dolphin / Nautilus.
 
-VERSION="1.1.0"
+VERSION="2.0.0"
 REPO="t12lve/BloodyRAR"
 PREFIX="${HOME}/.local"
 BIN_DIR="${PREFIX}/bin"

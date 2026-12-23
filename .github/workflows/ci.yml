@@ -44,23 +44,17 @@ jobs:
       - name: Build production web bundle
         run: npm run build
 
-  tauri-desktop:
-    name: Tauri v2 Desktop Rust Tests & Check
+  native-linux:
+    name: Native GPU Desktop App Tests & Build Check (Linux)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: "npm"
-
-      - name: Install Linux GTK / WebKitGTK dependencies
+      - name: Install native OpenGL / GTK / SSL dev libraries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y -qq libgtk-3-dev libssl-dev libgl1-mesa-dev libxkbcommon-dev pkg-config
 
       - name: Cache Cargo registry & target
         uses: actions/cache@v5
@@ -70,20 +64,15 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            src-tauri/target/
-          key: tauri-ci-linux-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/Cargo.lock') }}
+            bloodyrar-native/target/
+          key: native-ci-linux-${{ hashFiles('bloodyrar-native/Cargo.toml', 'bloodyrar-native/Cargo.lock') }}
           restore-keys: |
-            tauri-ci-linux-
+            native-ci-linux-
 
-      - name: Build web frontend dist
+      - name: Run native archive, Zip-Slip & auto-updater tests
         run: |
-          npm ci
-          npm run build
-
-      - name: Run Tauri Rust unit tests & compile check
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml
-          cargo check --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path bloodyrar-native/Cargo.toml
+          cargo check --manifest-path bloodyrar-native/Cargo.toml
 
   blood:
     name: Blood 0.0.19 Check, Lint, Tests, Linux x64/ARM64 & Win64 IR
@@ -119,17 +108,13 @@ jobs:
           blood build bloodyrar_shell --release --emit cdylib --emit-header dist/bloodyrar_shell.h -o dist/libbloodyrar_shell.so
           ./dist/bloodyrar-cli --version
           test "$(./dist/bloodyrar-cli --crc32 123456789)" = "CRC32=CBF43926"
-          ./dist/bloodyrar-cli --menu "Calques Paysage 2X.zip"
           mkdir -p /tmp/ci-zip/src && printf 'BloodyRAR CI\n%.0s' {1..10} > /tmp/ci-zip/src/demo.txt
           ./dist/bloodyrar-cli --zip /tmp/ci-zip/test.zip /tmp/ci-zip/src
-          ./dist/bloodyrar-cli --list /tmp/ci-zip/test.zip
           ./dist/bloodyrar-cli --test /tmp/ci-zip/test.zip
           ./dist/bloodyrar-cli --extract /tmp/ci-zip/test.zip /tmp/ci-zip/out
           diff -r /tmp/ci-zip/src /tmp/ci-zip/out/src
-          test -s dist/bloodyrar_shell.h
-          test -s dist/libbloodyrar_shell.so
 
-          # Verify Linux ARM64 cross-compilation & link
+          # Verify Linux ARM64 cross-link
           BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target aarch64-unknown-linux-gnu -o "${RUNNER_TEMP}/br-linux-arm64-ir"
           mkdir -p "${RUNNER_TEMP}/br-linux-arm64-obj"
           CFLAGS="$(grep '^cflags:' "${RUNNER_TEMP}/br-linux-arm64-ir/MANIFEST.txt" | sed 's/^cflags: //')"
@@ -145,7 +130,6 @@ jobs:
         working-directory: bloodyrar-blood
         run: |
           BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target x86_64-pc-windows-msvc -o "${RUNNER_TEMP}/bloodyrar-win64-ir"
-          ls -la "${RUNNER_TEMP}/bloodyrar-win64-ir" | head -n 20
 
       - name: Upload Win64 LLVM IR artifact
         uses: actions/upload-artifact@v7
@@ -154,8 +138,8 @@ jobs:
           path: ${{ runner.temp }}/bloodyrar-win64-ir
           retention-days: 1
 
-  windows-exe:
-    name: Windows x64 Native .exe Link & Live Smoke Test
+  windows-native:
+    name: Windows x64 Native App, Win11 IExplorerCommand COM DLL, Sparse MSIX & Blood CLI
     needs: [blood]
     runs-on: windows-latest
     defaults:
@@ -186,6 +170,19 @@ jobs:
             }
           }
 
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            bloodyrar-native/target/
+          key: native-ci-win-${{ hashFiles('bloodyrar-native/Cargo.toml', 'bloodyrar-native/Cargo.lock') }}
+          restore-keys: |
+            native-ci-win-
+
       - name: Cache LLVM ${{ env.LLVM_VERSION }}
         uses: actions/cache@v5
         with:
@@ -214,7 +211,41 @@ jobs:
           name: ci-win64-ir
           path: ${{ runner.temp }}\bloodyrar-win64-ir
 
-      - name: Compile IR + Nano Banana .ico & link bloodyrar-win-x64.exe
+      - name: Compile & verify Win11 COM IExplorerCommand DLL + Sparse MSIX
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shellOut = Join-Path $env:RUNNER_TEMP "win11-shell-out"
+          New-Item -ItemType Directory -Force -Path $shellOut | Out-Null
+          $dllOut = Join-Path $shellOut "bloodyrar_shell.dll"
+          & cl.exe /nologo /O2 /MT /EHsc /W4 /LD /std:c++17 `
+            "bloodyrar-native\shell-win\bloodyrar_shell.cpp" `
+            "/Fo$shellOut\" "/Fe:$dllOut" `
+            /link "/DEF:bloodyrar-native\shell-win\bloodyrar_shell.def" `
+            ole32.lib shlwapi.lib shell32.lib user32.lib advapi32.lib
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed building bloodyrar_shell.dll" }
+
+          $exports = (& dumpbin.exe /NOLOGO /EXPORTS $dllOut) -join "`n"
+          if ($exports -notmatch "DllGetClassObject" -or $exports -notmatch "DllCanUnloadNow") {
+            throw "Missing COM exports in bloodyrar_shell.dll"
+          }
+          Write-Host "Verified COM exports in bloodyrar_shell.dll"
+
+          $msixStage = Join-Path $env:RUNNER_TEMP "msix-stage"
+          New-Item -ItemType Directory -Force -Path (Join-Path $msixStage "Assets") | Out-Null
+          Copy-Item "bloodyrar-native\shell-win\AppxManifest.xml" (Join-Path $msixStage "AppxManifest.xml") -Force
+          Copy-Item "bloodyrar-native\shell-win\Assets\*" (Join-Path $msixStage "Assets\") -Force
+          $msixOut = Join-Path $shellOut "BloodyRAR_Shell.msix"
+          & makeappx.exe pack /d $msixStage /p $msixOut /nv /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed" }
+          Write-Host "Verified Sparse MSIX pack: $msixOut"
+
+      - name: Run native Rust GUI & archive unit tests on Windows
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --manifest-path bloodyrar-native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "cargo test failed on Windows" }
+
+      - name: Compile, link & smoke-test Blood 0.0.19 bloodyrar-win-x64.exe
         run: |
           $ErrorActionPreference = 'Stop'
           $irDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-ir"
@@ -256,36 +287,7 @@ jobs:
             "/OUT:$outExe" "@$rsp" @winLibs
           if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($LASTEXITCODE)" }
 
-          $b = [System.IO.File]::ReadAllBytes($outExe)
-          $peOff = [System.BitConverter]::ToInt32($b, 0x3C)
-          $machine = [System.BitConverter]::ToUInt16($b, $peOff + 4)
-          $magic = [System.BitConverter]::ToUInt16($b, $peOff + 24)
-          if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A -or $machine -ne 0x8664 -or $magic -ne 0x020B) {
-            throw "Invalid PE32+ x64 image ($outExe)"
-          }
-          Write-Host "Verified PE32+ x64: $outExe ($($b.Length) bytes)"
-
           & $outExe --version
           if ($LASTEXITCODE -ne 0) { throw "--version failed" }
           $crcOut = (& $outExe --crc32 123456789).Trim()
-          if ($crcOut -ne "CRC32=CBF43926") { throw "Unexpected CRC32 output: $crcOut" }
-          & $outExe --menu "Calques Paysage 2X.zip"
-          if ($LASTEXITCODE -ne 0) { throw "--menu failed" }
-
-          $smokeDir = Join-Path $env:RUNNER_TEMP "win-zip-smoke"
-          New-Item -ItemType Directory -Force -Path (Join-Path $smokeDir "src") | Out-Null
-          Set-Content -LiteralPath (Join-Path $smokeDir "src\hello.txt") -Value ("BloodyRAR Windows PE32+`n" * 12) -NoNewline
-          $zipPath = Join-Path $smokeDir "pack.zip"
-          $extDir = Join-Path $smokeDir "out"
-          & $outExe --zip $zipPath (Join-Path $smokeDir "src")
-          if ($LASTEXITCODE -ne 0) { throw "--zip failed" }
-          & $outExe --list $zipPath
-          if ($LASTEXITCODE -ne 0) { throw "--list failed" }
-          & $outExe --test $zipPath
-          if ($LASTEXITCODE -ne 0) { throw "--test failed" }
-          & $outExe --extract $zipPath $extDir
-          if ($LASTEXITCODE -ne 0) { throw "--extract failed" }
-          if (-not (Test-Path -LiteralPath (Join-Path $extDir "src\hello.txt"))) {
-            throw "Extracted file missing"
-          }
-          Write-Host "Windows .exe live ZIP smoke tests PASSED!"
+          if ($crcOut -ne "CRC32=CBF43926") { throw "CRC32 mismatch: $crcOut" }

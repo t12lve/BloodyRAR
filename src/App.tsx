@@ -25,14 +25,6 @@ import { Win11ContextMenuView } from './components/Win11ContextMenuView';
 import { BloodSourceStudioView } from './components/BloodSourceStudioView';
 import { ExtractionBoxModal, ExtractionJob } from './components/ExtractionBoxModal';
 import {
-  DesktopInfo,
-  decodeBase64ToBytes,
-  getDesktopInfo,
-  getLaunchFiles,
-  isTauriDesktop,
-  readLocalArchive,
-} from './utils/desktopBridge';
-import {
   BenchmarkDialog,
   CommentDialog,
   CreateArchiveDialog,
@@ -43,9 +35,9 @@ import {
 type ActiveTab = 'hero' | 'manager' | 'win11' | 'blood';
 
 const GPU_LABELS: Record<GpuBackend, string> = {
-  dx12: 'DirectX 12 (pkg/ui)',
-  vulkan: 'Vulkan x64/ARM64 (pkg/ui)',
-  metal: 'Metal ARM64 (pkg/ui)',
+  dx12: 'DirectX 12 (GPU natif)',
+  vulkan: 'Vulkan x64/ARM64 (GPU natif)',
+  metal: 'Metal ARM64 (GPU natif)',
 };
 
 function triggerBrowserDownload(bytes: Uint8Array, filename: string) {
@@ -63,10 +55,7 @@ function triggerBrowserDownload(bytes: Uint8Array, filename: string) {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
-    isTauriDesktop() ? 'manager' : 'hero'
-  );
-  const [desktopInfo, setDesktopInfo] = useState<DesktopInfo | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('hero');
   const [studioInitialPath, setStudioInitialPath] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(true);
   const [skin, setSkin] = useState<AppSkin>('dracula');
@@ -85,49 +74,6 @@ export default function App() {
   const [integrityResult, setIntegrityResult] = useState<IntegrityTestResult | null>(null);
   const [extractionJob, setExtractionJob] = useState<ExtractionJob | null>(null);
   const [lastShellNotice, setLastShellNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isTauriDesktop()) return;
-    let cancelled = false;
-
-    void (async () => {
-      const info = await getDesktopInfo();
-      if (!cancelled && info) {
-        setDesktopInfo(info);
-        if (info.os === 'macos') {
-          setGpuBackend('metal');
-        } else if (info.os === 'linux') {
-          setGpuBackend('vulkan');
-        } else {
-          setGpuBackend('dx12');
-        }
-      }
-
-      const launchFiles = await getLaunchFiles();
-      if (cancelled || launchFiles.length === 0) return;
-
-      for (const filePath of launchFiles) {
-        try {
-          const payload = await readLocalArchive(filePath);
-          if (!payload || cancelled) continue;
-          const bytes = decodeBase64ToBytes(payload.base64);
-          const parsed = parseRealZipBytes(payload.name, bytes);
-          parsed.locationPath = payload.path;
-          setArchives((prev) => [parsed, ...prev]);
-          setActiveArchiveId(parsed.id);
-          setActiveTab('manager');
-        } catch {
-          if (!cancelled) {
-            setLastShellNotice(`Impossible d'ouvrir l'archive locale : ${filePath}`);
-          }
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -516,36 +462,18 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Single Primary Action / Native Desktop Engine Pill */}
-        <div className="flex items-center gap-2 shrink-0">
-          {desktopInfo ? (
-            <span
-              title={desktopInfo.bloodCliVersion ?? `BloodyRAR Desktop v${desktopInfo.version}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container)] px-3 py-1.5 text-xs font-medium text-[var(--m3-on-surface)] whitespace-nowrap"
-            >
-              <span
-                aria-hidden="true"
-                className={`h-2 w-2 rounded-full ${
-                  desktopInfo.hasBloodCli ? 'bg-emerald-500' : 'bg-amber-400'
-                }`}
-              />
-              <span className="hidden sm:inline">
-                {desktopInfo.hasBloodCli ? 'Blood 0.0.19 natif' : `Desktop ${desktopInfo.os}`}
-              </span>
-              <span className="sm:hidden">Natif</span>
-            </span>
-          ) : (
-            <a
-              href="https://github.com/t12lve/BloodyRAR/releases/latest"
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Télécharger les installeurs BloodyRAR (.exe, .msi, .deb, .rpm, .AppImage, .dmg)"
-              className="inline-flex h-8 w-8 sm:h-auto sm:w-auto items-center justify-center sm:gap-1.5 rounded-lg bg-[var(--m3-primary)] sm:px-3.5 sm:py-2 text-xs font-semibold text-[var(--m3-on-primary)] hover:opacity-90 m3-transition whitespace-nowrap shrink-0"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Télécharger (.exe / OS)</span>
-            </a>
-          )}
+        {/* Zone 3: Single Primary Action */}
+        <div className="flex items-center shrink-0">
+          <a
+            href="https://github.com/t12lve/BloodyRAR/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Télécharger BloodyRAR natif (.exe, .msi, .deb, .rpm, .dmg)"
+            className="inline-flex h-8 w-8 sm:h-auto sm:w-auto items-center justify-center sm:gap-1.5 rounded-lg bg-[var(--m3-primary)] sm:px-3.5 sm:py-2 text-xs font-semibold text-[var(--m3-on-primary)] hover:opacity-90 m3-transition whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Télécharger (Natif)</span>
+          </a>
         </div>
       </header>
 

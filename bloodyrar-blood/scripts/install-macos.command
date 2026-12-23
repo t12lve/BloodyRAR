@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# BloodyRAR 1.1.0 — Installeur universel macOS (Apple Silicon ARM64 & Intel x86_64)
+# BloodyRAR 2.0.0 — Installeur universel macOS (Apple Silicon ARM64 & Intel x86_64)
 # Compile localement l'IR LLVM Blood 0.0.19 fourni via Apple Clang (Xcode CLT — aucun compilateur Blood requis)
 # ou installe directement le binaire Mach-O s'il est present a cote du script.
 
-VERSION="1.1.0"
+VERSION="2.0.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCH="$(uname -m)"
 BIN_DIR="${HOME}/.local/bin"

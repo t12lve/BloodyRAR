@@ -1,0 +1,4 @@
+LIBRARY bloodyrar_shell
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow   PRIVATE

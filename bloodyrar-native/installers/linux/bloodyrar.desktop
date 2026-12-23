@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=BloodyRAR
+Comment=Archiveur natif GPU Dracula (ZIP, RAR, 7Z, TAR, GZ, ZST) avec protection Zip-Slip
+Exec=/usr/bin/bloodyrar %F
+Icon=bloodyrar
+Terminal=false
+Type=Application
+Categories=Utility;Archiving;Compression;
+MimeType=application/zip;application/x-rar;application/vnd.rar;application/x-7z-compressed;application/x-tar;application/gzip;application/x-compressed-tar;application/zstd;
+StartupWMClass=BloodyRAR

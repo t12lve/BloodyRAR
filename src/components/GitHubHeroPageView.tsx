@@ -27,18 +27,18 @@ const INSTALL_COMMANDS: Record<
   { label: string; note: string; cmd: string }
 > = {
   windows: {
-    label: 'Windows (.exe / .msi)',
-    note: 'Installeurs graphiques BloodyRAR_1.1.0_x64-setup.exe (NSIS + menu clic droit) et .msi sur GitHub Releases, ou installation CLI express :',
+    label: 'Windows (.exe Natif + Win11)',
+    note: 'Installeur natif GPU BloodyRAR-2.0.0-windows-x64-setup.exe (zéro WebView, menu principal Windows 11 IExplorerCommand + Sparse MSIX + mises à jour auto SHA-256) :',
     cmd: 'irm https://raw.githubusercontent.com/t12lve/BloodyRAR/main/bloodyrar-blood/scripts/install-windows.ps1 | iex',
   },
   macos: {
     label: 'macOS (.dmg / .pkg)',
-    note: 'Installeurs natifs Apple Silicon & Intel (.dmg / .pkg) et pack universel BloodyRAR-macos-installer.tar.gz sur GitHub Releases :',
+    note: 'Application universelle native GPU (Apple Silicon + Intel) .dmg / .pkg et pack universel BloodyRAR-macos-installer.tar.gz :',
     cmd: 'curl -fsSL https://github.com/t12lve/BloodyRAR/releases/latest/download/BloodyRAR-macos-installer.tar.gz | tar -xz && ./BloodyRAR-macos-installer/install-macos.command',
   },
   linux: {
-    label: 'Linux (.deb / .rpm / AppImage)',
-    note: 'Paquets .deb, .rpm, .AppImage (x64) + binaires natifs x64/ARM64 sur GitHub Releases, ou installation CLI + Dolphin/Nautilus :',
+    label: 'Linux (.deb / .rpm / portable)',
+    note: 'Application native GPU (.deb, .rpm, portable) + binaires Blood x64/ARM64 + ServiceMenu Dolphin/Nautilus :',
     cmd: 'curl -fsSL https://raw.githubusercontent.com/t12lve/BloodyRAR/main/bloodyrar-blood/scripts/install-linux.sh | bash',
   },
 };
@@ -146,7 +146,7 @@ export function GitHubHeroPageView({
                   className="inline-flex items-center gap-2 rounded-lg bg-[var(--m3-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--m3-on-primary)] hover:opacity-90 m3-transition whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
-                  Télécharger (.exe, .msi, .deb, .rpm, .dmg)
+                  Télécharger BloodyRAR 2.0 (Natif .exe / .deb / .rpm / .dmg)
                 </a>
                 <button
                   type="button"
