@@ -55,17 +55,19 @@ jobs:
           ./dist/bloodyrar-macos-arm64 --version
           test "$(./dist/bloodyrar-macos-arm64 --crc32 123456789)" = "CRC32=CBF43926"
 
-          # Intel x64 Mach-O binary via Blood LLVM IR + Apple Clang
-          BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target x86_64-apple-darwin -o "${RUNNER_TEMP}/br-macos-x64-ir"
-          mkdir -p "${RUNNER_TEMP}/br-macos-x64-obj"
-          CFLAGS_RAW="$(grep '^cflags:' "${RUNNER_TEMP}/br-macos-x64-ir/MANIFEST.txt" | sed 's/^cflags: //')"
-          CFLAGS_CLEAN="$(echo "${CFLAGS_RAW}" | sed -E 's/--target=[^ ]+//g')"
-          for ll in "${RUNNER_TEMP}/br-macos-x64-ir"/[0-9][0-9][0-9][0-9]-*.ll; do
-            base="$(basename "${ll}" .ll)"
-            # shellcheck disable=SC2086
-            clang -c -arch x86_64 ${CFLAGS_CLEAN} -Wno-override-module "${ll}" -o "${RUNNER_TEMP}/br-macos-x64-obj/${base}.o"
-          done
-          clang -arch x86_64 "${RUNNER_TEMP}/br-macos-x64-obj"/*.o -o dist/bloodyrar-macos-x64 -Wl,-dead_strip
+          # Native Intel x64 Mach-O binary (direct Blood cross-build, with -flto IR fallback)
+          if ! BLOOD_CPU=generic blood build bloodyrar_cli.main --release --target x86_64-apple-darwin -o dist/bloodyrar-macos-x64; then
+            BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target x86_64-apple-darwin -o "${RUNNER_TEMP}/br-macos-x64-ir"
+            mkdir -p "${RUNNER_TEMP}/br-macos-x64-obj"
+            CFLAGS_RAW="$(grep '^cflags:' "${RUNNER_TEMP}/br-macos-x64-ir/MANIFEST.txt" | sed 's/^cflags: //')"
+            CFLAGS_CLEAN="$(echo "${CFLAGS_RAW}" | sed -E 's/--target=[^ ]+//g')"
+            for ll in "${RUNNER_TEMP}/br-macos-x64-ir"/[0-9][0-9][0-9][0-9]-*.ll; do
+              base="$(basename "${ll}" .ll)"
+              # shellcheck disable=SC2086
+              clang -c -arch x86_64 -flto ${CFLAGS_CLEAN} -Wno-override-module "${ll}" -o "${RUNNER_TEMP}/br-macos-x64-obj/${base}.o"
+            done
+            clang -arch x86_64 -flto "${RUNNER_TEMP}/br-macos-x64-obj"/*.o -o dist/bloodyrar-macos-x64 -Wl,-dead_strip
+          fi
           lipo -create dist/bloodyrar-macos-arm64 dist/bloodyrar-macos-x64 -output dist/bloodyrar-macos-universal
           file dist/bloodyrar-macos-arm64 dist/bloodyrar-macos-x64 dist/bloodyrar-macos-universal
 

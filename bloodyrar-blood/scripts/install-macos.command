@@ -43,14 +43,14 @@ elif [[ -d "${IR_DIR}" && -f "${IR_DIR}/MANIFEST.txt" ]]; then
   trap 'rm -rf "${TMP_OBJ}"' EXIT
 
   CFLAGS_RAW="$(grep '^cflags:' "${IR_DIR}/MANIFEST.txt" | sed 's/^cflags: //')"
-  # Adapter le deploiement minimum au SDK macOS local tout en conservant les optimisations Blood
+  # Adapter le deploiement minimum au SDK macOS local et activer LTO pour fusionner les shards Mach-O
   CFLAGS_CLEAN="$(echo "${CFLAGS_RAW}" | sed -E 's/--target=[^ ]+//g')"
   for ll in "${IR_DIR}"/[0-9][0-9][0-9][0-9]-*.ll; do
     base="$(basename "${ll}" .ll)"
     # shellcheck disable=SC2086
-    clang -c -arch "${CLANG_ARCH}" ${CFLAGS_CLEAN} -Wno-override-module "${ll}" -o "${TMP_OBJ}/${base}.o"
+    clang -c -arch "${CLANG_ARCH}" -flto ${CFLAGS_CLEAN} -Wno-override-module "${ll}" -o "${TMP_OBJ}/${base}.o"
   done
-  clang -arch "${CLANG_ARCH}" "${TMP_OBJ}"/*.o -o "${BIN_DIR}/bloodyrar" -Wl,-dead_strip
+  clang -arch "${CLANG_ARCH}" -flto "${TMP_OBJ}"/*.o -o "${BIN_DIR}/bloodyrar" -Wl,-dead_strip
   chmod 0755 "${BIN_DIR}/bloodyrar"
 else
   echo "Aucun binaire ni IR macOS trouvé dans ${SCRIPT_DIR}." >&2
