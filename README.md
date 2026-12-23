@@ -48,9 +48,35 @@
 
 ---
 
+## Téléchargement (Windows `.exe` & Linux)
+
+Des binaires natifs autonomes (zéro dépendance externe, compilés en **Blood 0.0.19**) sont disponibles sur la page [Releases](https://github.com/t12lve/BloodyRAR/releases/latest) :
+
+- **Windows 10/11 (x64)** : `bloodyrar-win-x64.exe` (PE32+ natif MSVC, sans MinGW, icône Nano Banana embarquée) et `BloodyRAR-windows-x64.zip` (pack portable + manifeste Windows 11).
+- **Linux (x64)** : `bloodyrar-linux-x64`, `libbloodyrar_shell-linux-x64.so` + `bloodyrar_shell.h`.
+
+---
+
 ## Démarrage rapide
 
-### 1. Workspace natif Blood 0.0.19
+### 1. Utilisation du binaire natif (`bloodyrar-win-x64.exe` / `bloodyrar-linux-x64`)
+
+```powershell
+# Créer une archive ZIP standard (Deflate + CRC32) à partir d'un fichier ou dossier
+.\bloodyrar-win-x64.exe --quick-zip .\MonDossier
+.\bloodyrar-win-x64.exe --zip .\sortie.zip .\fichier1.txt .\MonDossier
+
+# Lister le contenu et vérifier l'intégrité CRC32 + Zip-Slip
+.\bloodyrar-win-x64.exe --list .\sortie.zip
+.\bloodyrar-win-x64.exe --test .\sortie.zip
+
+# Extraire avec protection Zip-Slip et vérification CRC32
+.\bloodyrar-win-x64.exe --extract-to-folder .\sortie.zip
+.\bloodyrar-win-x64.exe --extract-here .\sortie.zip
+.\bloodyrar-win-x64.exe --extract .\sortie.zip .\Destination
+```
+
+### 2. Compiler depuis les sources Blood 0.0.19
 
 ```sh
 cd bloodyrar-blood
@@ -61,16 +87,6 @@ blood test --engine vm --all-reaching
 ./scripts/build-all-targets.sh
 ```
 
-Exemples d'utilisation du binaire CLI compilé (`dist/bloodyrar-cli`) :
-
-```sh
-./dist/bloodyrar-cli --version
-./dist/bloodyrar-cli --menu "Calques Paysage 2X.zip"
-./dist/bloodyrar-cli --crc32 "123456789"
-./dist/bloodyrar-cli --sanitize "Calques\\Paysage_2X\\ciel_hd.png"
-./dist/bloodyrar-cli --test README.md
-```
-
 Sur **Windows 11** (installation du menu principal + Sparse MSIX) :
 
 ```powershell
@@ -78,7 +94,7 @@ cd bloodyrar-blood
 .\scripts\install-win11-shell.ps1 -Arch x64
 ```
 
-### 2. Application Web & Vitrine interactive
+### 3. Application Web & Vitrine interactive
 
 ```sh
 npm ci

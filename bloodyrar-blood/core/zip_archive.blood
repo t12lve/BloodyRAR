@@ -1,0 +1,273 @@
+namespace bloodyrar_core
+
+/// Entrée brute à compresser dans une archive ZIP standard (PK\x03\x04).
+pub struct ZipInputEntry {
+    pub path: str,
+    pub data: Vec<u8>,
+}
+
+/// Métadonnées d'une entrée lue depuis le répertoire central d'un fichier ZIP.
+@derive(Eq, Show)
+pub struct ZipEntryInfo {
+    pub path: str,
+    pub method: u16,
+    pub crc32: u32,
+    pub compressed_size: u32,
+    pub uncompressed_size: u32,
+    pub local_header_offset: u32,
+}
+
+/// Entrée extraite et vérifiée (Zip-Slip + CRC32 IEEE 802.3).
+pub struct ZipExtractedEntry {
+    pub path: str,
+    pub crc32: u32,
+    pub data: Vec<u8>,
+}
+
+struct CentralRecord {
+    path: str,
+    method: u16,
+    crc32: u32,
+    compressed_size: u32,
+    uncompressed_size: u32,
+    local_header_offset: u32,
+}
+
+fn read_u16_le(buf: [u8], off: u64) -> u16 {
+    let b0 = buf[off].to_u16()
+    let b1 = buf[off + 1].to_u16()
+    b0 | (b1 << 8)
+}
+
+fn read_u32_le(buf: [u8], off: u64) -> u32 {
+    let b0 = buf[off].to_u32()
+    let b1 = buf[off + 1].to_u32()
+    let b2 = buf[off + 2].to_u32()
+    let b3 = buf[off + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+/// Détecte la signature magique ZIP (PK\x03\x04 ou archive vide PK\x05\x06).
+pub fn is_zip_bytes(raw: [u8]) -> bool {
+    if raw.len() < 4 {
+        return false
+    }
+    let sig = read_u32_le(raw, 0)
+    sig == 0x04034B50u32 || sig == 0x06054B50u32
+}
+
+/// Encode une archive ZIP standard (UTF-8, Store ou Deflate, CRC32 IEEE 802.3) en pur Blood.
+pub fn encode_zip(entries: [ZipInputEntry], level: u8) -> Vec<u8> fails { ArchiveError } {
+    let out = std.bytes.Bytes.new()
+    let records: Vec<CentralRecord> = []
+
+    for i in 0..entries.len() {
+        let safe_path = sanitize_entry_path(entries[i].path)?
+        let raw = entries[i].data
+        let crc = crc32_of(raw)
+        let local_offset = out.len().to_u32()
+
+        let use_deflate = level > 0 && raw.len() > 0
+        let deflated = if use_deflate {
+            std.compress.deflate.deflate_level(raw, level)
+        } else {
+            []
+        }
+
+        let choose_deflate = use_deflate && deflated.len() < raw.len()
+        let method: u16 = if choose_deflate { 8u16 } else { 0u16 }
+        let comp_len = if choose_deflate { deflated.len().to_u32() } else { raw.len().to_u32() }
+        let uncomp_len = raw.len().to_u32()
+        let name_bytes = std.bytes.of_str(safe_path)
+        let name_len = name_bytes.len().to_u16()
+
+        // Local File Header (PK\x03\x04)
+        out.push_u32_le(0x04034B50u32)
+        out.push_u16_le(20u16)          // version needed (2.0)
+        out.push_u16_le(0x0800u16)      // UTF-8 filename flag
+        out.push_u16_le(method)
+        out.push_u16_le(0u16)           // mod time
+        out.push_u16_le(0x5B97u16)      // mod date (2025-12-23)
+        out.push_u32_le(crc)
+        out.push_u32_le(comp_len)
+        out.push_u32_le(uncomp_len)
+        out.push_u16_le(name_len)
+        out.push_u16_le(0u16)           // extra length
+        out.push_bytes(name_bytes)
+        if choose_deflate {
+            out.push_bytes(deflated)
+        } else {
+            out.push_bytes(raw)
+        }
+
+        records.push(CentralRecord {
+            path: safe_path,
+            method,
+            crc32: crc,
+            compressed_size: comp_len,
+            uncompressed_size: uncomp_len,
+            local_header_offset: local_offset,
+        })
+    }
+
+    let cd_offset = out.len().to_u32()
+    for i in 0..records.len() {
+        let name_bytes = std.bytes.of_str(records[i].path)
+        let name_len = name_bytes.len().to_u16()
+
+        // Central Directory Header (PK\x01\x02)
+        out.push_u32_le(0x02014B50u32)
+        out.push_u16_le(20u16)          // version made by
+        out.push_u16_le(20u16)          // version needed
+        out.push_u16_le(0x0800u16)      // UTF-8 filename flag
+        out.push_u16_le(records[i].method)
+        out.push_u16_le(0u16)           // mod time
+        out.push_u16_le(0x5B97u16)      // mod date
+        out.push_u32_le(records[i].crc32)
+        out.push_u32_le(records[i].compressed_size)
+        out.push_u32_le(records[i].uncompressed_size)
+        out.push_u16_le(name_len)
+        out.push_u16_le(0u16)           // extra length
+        out.push_u16_le(0u16)           // comment length
+        out.push_u16_le(0u16)           // disk number start
+        out.push_u16_le(0u16)           // internal attrs
+        out.push_u32_le(0u32)           // external attrs
+        out.push_u32_le(records[i].local_header_offset)
+        out.push_bytes(name_bytes)
+    }
+
+    let cd_size = (out.len().to_u32()) - cd_offset
+    let count = records.len().to_u16()
+
+    // End of Central Directory Record (PK\x05\x06)
+    out.push_u32_le(0x06054B50u32)
+    out.push_u16_le(0u16)               // disk number
+    out.push_u16_le(0u16)               // start disk
+    out.push_u16_le(count)              // entries on disk
+    out.push_u16_le(count)              // total entries
+    out.push_u32_le(cd_size)
+    out.push_u32_le(cd_offset)
+    out.push_u16_le(0u16)               // comment length
+
+    out.into_vec()
+}
+
+fn find_eocd_offset(zip_bytes: [u8]) -> u64 fails { ArchiveError } {
+    if zip_bytes.len() < 22 {
+        fail .CompressionFailed
+    }
+    let min_pos = if zip_bytes.len() > 65557 { zip_bytes.len() - 65557 } else { 0 }
+    let pos = zip_bytes.len() - 22
+    loop {
+        if read_u32_le(zip_bytes, pos) == 0x06054B50u32 {
+            return pos
+        }
+        if pos <= min_pos {
+            break
+        }
+        pos = pos - 1
+    }
+    fail .CompressionFailed
+}
+
+/// Lit toutes les entrées du répertoire central d'une archive ZIP.
+pub fn parse_zip_directory(zip_bytes: [u8]) -> Vec<ZipEntryInfo> fails { ArchiveError } {
+    let eocd = find_eocd_offset(zip_bytes)?
+    let total_entries = read_u16_le(zip_bytes, eocd + 10).to_u64()
+    let cd_offset = read_u32_le(zip_bytes, eocd + 16).to_u64()
+    let cursor = cd_offset
+    let entries: Vec<ZipEntryInfo> = []
+
+    for _ in 0..total_entries {
+        if cursor + 46 > zip_bytes.len() {
+            fail .CompressionFailed
+        }
+        if read_u32_le(zip_bytes, cursor) != 0x02014B50u32 {
+            fail .CompressionFailed
+        }
+        let method = read_u16_le(zip_bytes, cursor + 10)
+        let crc32 = read_u32_le(zip_bytes, cursor + 16)
+        let compressed_size = read_u32_le(zip_bytes, cursor + 20)
+        let uncompressed_size = read_u32_le(zip_bytes, cursor + 24)
+        let name_len = read_u16_le(zip_bytes, cursor + 28).to_u64()
+        let extra_len = read_u16_le(zip_bytes, cursor + 30).to_u64()
+        let comment_len = read_u16_le(zip_bytes, cursor + 32).to_u64()
+        let local_header_offset = read_u32_le(zip_bytes, cursor + 42)
+
+        let name_start = cursor + 46
+        let name_end = name_start + name_len
+        let next_cursor = name_end + extra_len + comment_len
+        if next_cursor > zip_bytes.len() {
+            fail .CompressionFailed
+        }
+
+        let name_str = try { std.bytes.to_str(zip_bytes[name_start..name_end])? }
+            catch { std.Malformed { .. } => fail .CompressionFailed }
+
+        entries.push(ZipEntryInfo {
+            path: name_str,
+            method,
+            crc32,
+            compressed_size,
+            uncompressed_size,
+            local_header_offset,
+        })
+        cursor = next_cursor
+    }
+
+    entries
+}
+
+/// Décompresse et vérifie (Zip-Slip + CRC32 IEEE 802.3 + anti zip-bomb) chaque fichier d'un ZIP.
+pub fn extract_zip_entries(zip_bytes: [u8], max_entry_bytes: u64) -> Vec<ZipExtractedEntry> fails { ArchiveError } {
+    let dir_entries = parse_zip_directory(zip_bytes)?
+    let extracted: Vec<ZipExtractedEntry> = []
+
+    for i in 0..dir_entries.len() {
+        let entry = dir_entries[i]
+        if entry.path.ends_with("/") || entry.path.ends_with("\\") {
+            continue
+        }
+        let safe_path = sanitize_entry_path(entry.path)?
+        let lfh = entry.local_header_offset.to_u64()
+        if lfh + 30 > zip_bytes.len() {
+            fail .CompressionFailed
+        }
+        if read_u32_le(zip_bytes, lfh) != 0x04034B50u32 {
+            fail .CompressionFailed
+        }
+
+        let lfh_name_len = read_u16_le(zip_bytes, lfh + 26).to_u64()
+        let lfh_extra_len = read_u16_le(zip_bytes, lfh + 28).to_u64()
+        let data_start = lfh + 30 + lfh_name_len + lfh_extra_len
+        let data_end = data_start + entry.compressed_size.to_u64()
+        if data_end > zip_bytes.len() {
+            fail .CompressionFailed
+        }
+
+        let raw_payload = if entry.method == 0u16 {
+            if entry.compressed_size.to_u64() > max_entry_bytes {
+                fail .CompressionFailed
+            }
+            let copy: Vec<u8> = []
+            for j in data_start..data_end {
+                copy.push(zip_bytes[j])
+            }
+            copy
+        } else if entry.method == 8u16 {
+            try { std.compress.deflate.inflate_raw(zip_bytes[data_start..data_end], max_entry_bytes)? }
+            catch { _ => fail .CompressionFailed }
+        } else {
+            fail .CompressionFailed
+        }
+
+        verify_entry_integrity(safe_path, raw_payload, entry.crc32)?
+        extracted.push(ZipExtractedEntry {
+            path: safe_path,
+            crc32: entry.crc32,
+            data: raw_payload,
+        })
+    }
+
+    extracted
+}

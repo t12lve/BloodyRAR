@@ -256,10 +256,10 @@ export function GitHubHeroPageView({
               </div>
               <div>
                 <div className="font-display text-2xl font-semibold text-[var(--m3-on-surface)]">
-                  10 / 10 tests
+                  11 / 11 tests
                 </div>
                 <div className="mt-1 text-xs text-[var(--m3-on-surface-variant)]">
-                  CRC32, Zip-Slip, Zstd, C-ABI
+                  ZIP, CRC32, Zip-Slip, Zstd, C-ABI
                 </div>
               </div>
               <div>

@@ -34,6 +34,11 @@ const METADATA = [
     summary: 'Moteur d’archivage pur Blood : CRC32 IEEE 802.3, Deflate/Gzip/Zstd, Zip-Slip Guard et effet ArchiveStore.',
   },
   {
+    path: 'core/zip_archive.blood',
+    pkg: 'bloodyrar_core',
+    summary: 'Encodeur et décodeur ZIP standard pur Blood (Deflate/Store, Central Directory, Zip-Slip + CRC32).',
+  },
+  {
     path: 'core/package.blood',
     pkg: 'bloodyrar_core',
     summary: 'Manifeste du package bloodyrar_core (CRC32, std.compress, Zip-Slip Guard).',
@@ -77,6 +82,11 @@ const METADATA = [
     path: 'packaging/windows/AppxManifest.xml',
     pkg: 'packaging',
     summary: 'Manifeste Sparse MSIX enregistrant BloodyRAR dans le menu principal Windows 11.',
+  },
+  {
+    path: 'packaging/windows/bloodyrar.rc',
+    pkg: 'packaging',
+    summary: 'Script de ressources Win32 embarquant l’icône .ico Nano Banana et VERSIONINFO dans bloodyrar-win-x64.exe.',
   },
   {
     path: 'README.md',

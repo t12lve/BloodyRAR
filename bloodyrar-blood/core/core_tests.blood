@@ -67,3 +67,30 @@ test "Preparation d extraction validee CRC32 et Zip-Slip" {
     }
     assert bad_crc
 }
+
+test "Encodage, listage et extraction ZIP standard pur Blood avec CRC32" {
+    let inputs: Vec<ZipInputEntry> = [
+        ZipInputEntry {
+            path: "Calques/LISEZMOI.md",
+            data: std.bytes.of_str("BloodyRAR ZIP pur Blood 0.0.19 — compression Deflate et CRC32 IEEE 802.3."),
+        },
+        ZipInputEntry {
+            path: "vecteur.txt",
+            data: std.bytes.of_str("123456789"),
+        },
+    ]
+
+    let zip_bytes = encode_zip(inputs, 6)?
+    assert is_zip_bytes(zip_bytes)
+
+    let dir = parse_zip_directory(zip_bytes)?
+    assert dir.len() == 2
+    assert dir[0].path == "Calques/LISEZMOI.md"
+    assert dir[1].path == "vecteur.txt"
+    assert dir[1].crc32 == 0xCBF43926u32
+
+    let extracted = extract_zip_entries(zip_bytes, 65536)?
+    assert extracted.len() == 2
+    assert extracted[0].path == "Calques/LISEZMOI.md"
+    assert extracted[1].data == std.bytes.of_str("123456789")
+}

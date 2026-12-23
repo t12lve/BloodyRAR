@@ -1,7 +1,7 @@
 {
   "name": "bloodyrar",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "BloodyRAR — Alternative WinRAR en Blood 0.0.19 avec skin Dracula, simulation liquide GPU et simulateur de menu contextuel Windows 11, macOS et Linux.",
   "type": "module",
   "scripts": {

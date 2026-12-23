@@ -9,20 +9,223 @@ fn write_line(line: str) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-/// Point d'entrée CLI de BloodyRAR (Blood 0.0.19) invoqué par le terminal ou le menu système.
+fn parent_dir_of(path: str) -> str {
+    let unified = path.replace("\\", "/")
+    let parts = unified.split("/")
+    if parts.len() <= 1 {
+        return ""
+    }
+    let parents: Vec<str> = []
+    for i in 0..parts.len() - 1 {
+        if !parts[i].is_empty() {
+            parents.push(parts[i].clone())
+        }
+    }
+    let joined = std.text.join(parents, "/")
+    if unified.starts_with("/") {
+        "/${joined}"
+    } else {
+        joined
+    }
+}
+
+fn leaf_name_of(path: str) -> str {
+    let unified = path.replace("\\", "/")
+    let parts = unified.split("/")
+    let last = unified
+    for seg in parts {
+        if !seg.is_empty() {
+            last = seg.clone()
+        }
+    }
+    last
+}
+
+fn join_path(base: str, rel: str) -> str {
+    if base.is_empty() || base == "." {
+        rel.clone()
+    } else if base.ends_with("/") || base.ends_with("\\") {
+        "${base}${rel}"
+    } else {
+        "${base}/${rel}"
+    }
+}
+
+fn collect_input_files(
+    disk_path: str,
+    archive_prefix: str,
+    mut out: Vec<bloodyrar_core.ZipInputEntry>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let info = std.sys.Fs.stat(disk_path)?
+    match info.kind {
+        .Dir => {
+            let children = std.sys.Fs.list(disk_path)?
+            for child in children {
+                let next_disk = join_path(disk_path, child.name)
+                let next_rel = if archive_prefix.is_empty() {
+                    child.name.clone()
+                } else {
+                    "${archive_prefix}/${child.name}"
+                }
+                collect_input_files(next_disk, next_rel, mut out)?
+            }
+        }
+        .File => {
+            let data = std.sys.Fs.read(disk_path)?
+            let entry_path = if archive_prefix.is_empty() {
+                leaf_name_of(disk_path)
+            } else {
+                archive_prefix.clone()
+            }
+            out.push(bloodyrar_core.ZipInputEntry { path: entry_path, data })
+        }
+        .Symlink | .Other => ()
+    }
+}
+
+fn cmd_list_zip(archive_path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let raw = try { std.sys.Fs.read(archive_path)? }
+        catch {
+            std.sys.IoError { .. } => {
+                let _ = write_line("ERREUR: impossible de lire ${archive_path}\n")
+                return 1
+            }
+        }
+    let entries = try { bloodyrar_core.parse_zip_directory(raw)? }
+        catch {
+            bloodyrar_core.ArchiveError.UnsafePath { reason, .. } => {
+                let _ = write_line("BLOQUE: ${reason}\n")
+                return 1
+            }
+            bloodyrar_core.ArchiveError.CrcMismatch { .. }
+            | bloodyrar_core.ArchiveError.EmptyArchiveName
+            | bloodyrar_core.ArchiveError.CompressionFailed
+            | bloodyrar_core.ArchiveError.LockedArchive => {
+                let _ = write_line("ERREUR: archive ZIP invalide ou non prise en charge (${archive_path})\n")
+                return 1
+            }
+        }
+    let _ = write_line("Archive: ${archive_path} (${entries.len()} entrée(s))\n")
+    for e in entries {
+        let method_name = if e.method == 8u16 { "Deflate" } else { "Store" }
+        let crc_hex = std.text.fmt_hex_u64_upper(e.crc32.to_u64(), 8)
+        let _ = write_line("  ${e.uncompressed_size} o -> ${e.compressed_size} o  [${method_name}]  CRC32=${crc_hex}  ${e.path}\n")
+    }
+    0
+}
+
+fn cmd_extract_zip(archive_path: str, dest_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let raw = try { std.sys.Fs.read(archive_path)? }
+        catch {
+            std.sys.IoError { .. } => {
+                let _ = write_line("ERREUR: impossible de lire ${archive_path}\n")
+                return 1
+            }
+        }
+    let extracted = try { bloodyrar_core.extract_zip_entries(raw, 268_435_456u64)? }
+        catch {
+            bloodyrar_core.ArchiveError.UnsafePath { path, reason } => {
+                let _ = write_line("BLOQUE (Zip-Slip): ${path} — ${reason}\n")
+                return 1
+            }
+            bloodyrar_core.ArchiveError.CrcMismatch { entry, .. } => {
+                let _ = write_line("ERREUR CRC32 sur ${entry}\n")
+                return 1
+            }
+            bloodyrar_core.ArchiveError.EmptyArchiveName
+            | bloodyrar_core.ArchiveError.CompressionFailed
+            | bloodyrar_core.ArchiveError.LockedArchive => {
+                let _ = write_line("ERREUR: échec d'extraction ZIP sur ${archive_path}\n")
+                return 1
+            }
+        }
+
+    for entry in extracted {
+        let out_path = join_path(dest_dir, entry.path)
+        let dir_path = parent_dir_of(out_path)
+        if !dir_path.is_empty() {
+            let dir_err = try {
+                std.sys.Fs.make_dir_all(dir_path)?
+                0u8
+            } catch {
+                std.sys.IoError { .. } => 1u8
+            }
+            if dir_err != 0u8 {
+                let _ = write_line("ERREUR: impossible de créer le dossier ${dir_path}\n")
+                return 1
+            }
+        }
+        let write_err = try {
+            std.sys.Fs.write(out_path, entry.data)?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => 1u8
+        }
+        if write_err != 0u8 {
+            let _ = write_line("ERREUR: impossible d'écrire ${out_path}\n")
+            return 1
+        }
+    }
+
+    write_line("OK ${archive_path} : ${extracted.len()} fichier(s) extraits dans ${dest_dir} (CRC32 + Zip-Slip validés)\n")
+}
+
+fn cmd_create_zip(out_zip: str, inputs: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let collected: Vec<bloodyrar_core.ZipInputEntry> = []
+    for input_path in inputs {
+        let prefix = leaf_name_of(input_path)
+        let io_err = try {
+            collect_input_files(input_path, prefix, mut collected)?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => 1u8
+        }
+        if io_err != 0u8 {
+            let _ = write_line("ERREUR: impossible de lire ${input_path}\n")
+            return 1
+        }
+    }
+
+    let zip_bytes = try { bloodyrar_core.encode_zip(collected, 6u8)? }
+        catch {
+            bloodyrar_core.ArchiveError.UnsafePath { path, reason } => {
+                let _ = write_line("BLOQUE: ${path} — ${reason}\n")
+                return 1
+            }
+            bloodyrar_core.ArchiveError.CrcMismatch { .. }
+            | bloodyrar_core.ArchiveError.EmptyArchiveName
+            | bloodyrar_core.ArchiveError.CompressionFailed
+            | bloodyrar_core.ArchiveError.LockedArchive => {
+                let _ = write_line("ERREUR: impossible d'encoder ${out_zip}\n")
+                return 1
+            }
+        }
+
+    try {
+        std.sys.Fs.write(out_zip, zip_bytes)?
+        write_line("OK ${out_zip} créé (${collected.len()} fichier(s), ${zip_bytes.len()} octets)\n")
+    } catch {
+        std.sys.IoError { .. } => {
+            let _ = write_line("ERREUR: impossible d'écrire ${out_zip}\n")
+            1
+        }
+    }
+}
+
+/// Point d'entrée CLI natif de BloodyRAR (Blood 0.0.19 — Windows .exe & Linux).
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() == 0 {
-            return write_line("BloodyRAR 1.0.0 (Blood 0.0.19) — Usage: bloodyrar [--version|--menu|--menu-posix|--test|--crc32|--sanitize] <cible>\n")
+            return write_line("BloodyRAR 1.0.1 (Blood 0.0.19) — Usage: bloodyrar [--list|--test|--extract-here|--extract-to-folder|--extract|--quick-zip|--zip|--menu|--crc32|--sanitize|--version|--help] <cible>\n")
         }
 
         let cmd = args[0]
         if cmd == "--version" || cmd == "-V" {
-            return write_line("BloodyRAR 1.0.0 (Blood 0.0.19)\n")
+            return write_line("BloodyRAR 1.0.1 (Blood 0.0.19)\n")
         }
         if cmd == "--help" || cmd == "-h" {
-            return write_line("BloodyRAR 1.0.0 (Blood 0.0.19) — Commandes:\n  --menu <nom>        Affiche le sous-menu Windows 11\n  --menu-posix <nom>  Affiche le sous-menu macOS / Linux\n  --test <fichier>    Calcule et affiche le CRC32 IEEE 802.3 d'un fichier\n  --crc32 <texte>     Calcule le CRC32 IEEE 802.3 d'une chaîne\n  --sanitize <chemin> Vérifie un chemin d'archive contre Zip-Slip\n  --version           Affiche la version\n")
+            return write_line("BloodyRAR 1.0.1 (Blood 0.0.19) — Archiveur natif pur Blood:\n  --list <archive.zip>              Liste les entrées d'une archive ZIP\n  --test <archive|fichier>          Vérifie l'intégrité CRC32 + Zip-Slip (ZIP ou fichier)\n  --extract-here <archive.zip>      Extrait l'archive ZIP dans le dossier courant\n  --extract-to-folder <archive.zip> Extrait dans un sous-dossier au nom de l'archive\n  --extract <archive.zip> <dossier> Extrait dans le dossier de destination choisi\n  --quick-zip <fichier|dossier>     Compresse rapidement en <nom>.zip (Deflate)\n  --zip <sortie.zip> <entrees...>   Crée une archive ZIP à partir d'un ou plusieurs chemins\n  --menu <nom>                      Affiche le sous-menu contextuel Windows 11\n  --menu-posix <nom>                Affiche le sous-menu contextuel macOS / Linux\n  --crc32 <texte>                   Calcule le CRC32 IEEE 802.3 d'une chaîne\n  --sanitize <chemin>               Vérifie un chemin d'entrée contre Zip-Slip\n  --version                         Affiche la version\n")
         }
 
         let target = if args.len() > 1 { args[1] } else { "Calques Paysage 2X.zip" }
@@ -57,18 +260,77 @@ pub fn main() -> u8 {
                     let _ = write_line("BLOQUE: ${reason}\n")
                     1
                 }
-                bloodyrar_core.ArchiveError.CrcMismatch { .. } => 1
-                bloodyrar_core.ArchiveError.EmptyArchiveName => 1
-                bloodyrar_core.ArchiveError.CompressionFailed => 1
-                bloodyrar_core.ArchiveError.LockedArchive => 1
+                bloodyrar_core.ArchiveError.CrcMismatch { .. }
+                | bloodyrar_core.ArchiveError.EmptyArchiveName
+                | bloodyrar_core.ArchiveError.CompressionFailed
+                | bloodyrar_core.ArchiveError.LockedArchive => 1
             }
+        }
+
+        if cmd == "--list" {
+            return cmd_list_zip(target)
+        }
+
+        if cmd == "--extract-here" {
+            return cmd_extract_zip(target, ".")
+        }
+
+        if cmd == "--extract-to-folder" {
+            let stem = bloodyrar_shell.strip_archive_ext(leaf_name_of(target))
+            let dest = if stem.is_empty() { "BloodyRAR_Extracted" } else { stem }
+            return cmd_extract_zip(target, dest)
+        }
+
+        if cmd == "--extract" {
+            let dest = if args.len() > 2 { args[2] } else { "." }
+            return cmd_extract_zip(target, dest)
+        }
+
+        if cmd == "--quick-zip" {
+            let out_zip = "${leaf_name_of(target)}.zip"
+            let inputs: Vec<str> = [target.clone()]
+            return cmd_create_zip(out_zip, inputs)
+        }
+
+        if cmd == "--zip" {
+            if args.len() < 3 {
+                let _ = write_line("Usage: bloodyrar --zip <sortie.zip> <entree1> [entree2 ...]\n")
+                return 1
+            }
+            let inputs: Vec<str> = []
+            for i in 2..args.len() {
+                inputs.push(args[i].clone())
+            }
+            return cmd_create_zip(target, inputs)
         }
 
         if cmd == "--test" {
             return try {
                 let raw = std.sys.Fs.read(target)?
-                let hex = bloodyrar_core.crc32_hex(raw)
-                write_line("OK ${target} (${raw.len()} octets, CRC32 ${hex})\n")
+                if bloodyrar_core.is_zip_bytes(raw) {
+                    try {
+                        let verified = bloodyrar_core.extract_zip_entries(raw, 268_435_456u64)?
+                        write_line("OK ${target} : ${verified.len()} fichier(s) vérifié(s) sans erreur (CRC32 + Zip-Slip)\n")
+                    } catch {
+                        bloodyrar_core.ArchiveError.UnsafePath { path, reason } => {
+                            let _ = write_line("BLOQUE (Zip-Slip): ${path} — ${reason}\n")
+                            1
+                        }
+                        bloodyrar_core.ArchiveError.CrcMismatch { entry, .. } => {
+                            let _ = write_line("ERREUR CRC32 sur ${entry}\n")
+                            1
+                        }
+                        bloodyrar_core.ArchiveError.EmptyArchiveName
+                        | bloodyrar_core.ArchiveError.CompressionFailed
+                        | bloodyrar_core.ArchiveError.LockedArchive => {
+                            let _ = write_line("ERREUR: archive ZIP corrompue (${target})\n")
+                            1
+                        }
+                    }
+                } else {
+                    let hex = bloodyrar_core.crc32_hex(raw)
+                    write_line("OK ${target} (${raw.len()} octets, CRC32 ${hex})\n")
+                }
             } catch {
                 std.sys.IoError { .. } => {
                     let _ = write_line("ERREUR: impossible de lire ${target}\n")
@@ -77,6 +339,6 @@ pub fn main() -> u8 {
             }
         }
 
-        write_line("BloodyRAR exécute ${cmd} sur ${target}\n")
+        write_line("Commande inconnue: ${cmd} (utilisez --help)\n")
     }
 }

@@ -14,6 +14,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  LLVM_VERSION: "21.1.8"
+  LLVM_WIN64_ARCHIVE: "clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz"
+
 jobs:
   web:
     name: Web Lint, Tests & Build
@@ -41,7 +45,7 @@ jobs:
         run: npm run build
 
   blood:
-    name: Blood 0.0.19 Check, Lint, Tests & Native Build
+    name: Blood 0.0.19 Check, Lint, Tests, Linux Build & Win64 IR
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -64,7 +68,7 @@ jobs:
           blood lint
           blood test --engine vm --all-reaching
 
-      - name: Build native CLI and C-ABI cdylib
+      - name: Build native Linux CLI, C-ABI cdylib & verify ZIP roundtrip
         working-directory: bloodyrar-blood
         run: |
           mkdir -p dist
@@ -73,6 +77,160 @@ jobs:
           ./dist/bloodyrar-cli --version
           test "$(./dist/bloodyrar-cli --crc32 123456789)" = "CRC32=CBF43926"
           ./dist/bloodyrar-cli --menu "Calques Paysage 2X.zip"
-          ./dist/bloodyrar-cli --test README.md
+          mkdir -p /tmp/ci-zip/src && printf 'BloodyRAR CI\n%.0s' {1..10} > /tmp/ci-zip/src/demo.txt
+          ./dist/bloodyrar-cli --zip /tmp/ci-zip/test.zip /tmp/ci-zip/src
+          ./dist/bloodyrar-cli --list /tmp/ci-zip/test.zip
+          ./dist/bloodyrar-cli --test /tmp/ci-zip/test.zip
+          ./dist/bloodyrar-cli --extract /tmp/ci-zip/test.zip /tmp/ci-zip/out
+          diff -r /tmp/ci-zip/src /tmp/ci-zip/out/src
           test -s dist/bloodyrar_shell.h
           test -s dist/libbloodyrar_shell.so
+
+      - name: Emit Windows x64 MSVC LLVM IR
+        working-directory: bloodyrar-blood
+        run: |
+          BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target x86_64-pc-windows-msvc -o "${RUNNER_TEMP}/bloodyrar-win64-ir"
+          ls -la "${RUNNER_TEMP}/bloodyrar-win64-ir" | head -n 20
+
+      - name: Upload Win64 LLVM IR artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-win64-ir
+          path: ${{ runner.temp }}/bloodyrar-win64-ir
+          retention-days: 1
+
+  windows-exe:
+    name: Windows x64 Native .exe Link & Live Smoke Test
+    needs: [blood]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Locate MSVC & Windows SDK
+        run: |
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          $beforePath = $env:PATH -split ';'
+          Enter-VsDevShell -VsInstallPath $vsPath -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          $beforeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          foreach ($p in $beforePath) { if ($p) { [void]$beforeSet.Add($p) } }
+          foreach ($p in ($env:PATH -split ';')) {
+            if ($p -and -not $beforeSet.Contains($p)) {
+              $p | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          foreach ($v in @("INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir")) {
+            $val = [System.Environment]::GetEnvironmentVariable($v)
+            if (-not [string]::IsNullOrWhiteSpace($val)) {
+              "$v=$val" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            }
+          }
+
+      - name: Cache LLVM ${{ env.LLVM_VERSION }}
+        uses: actions/cache@v5
+        with:
+          path: C:\blood-ci-tools\llvm-${{ env.LLVM_VERSION }}
+          key: win-llvm-${{ env.LLVM_VERSION }}-x64-v1
+
+      - name: Provision LLVM ${{ env.LLVM_VERSION }} on cache miss
+        run: |
+          $llvmRoot = "C:\blood-ci-tools\llvm-$($env:LLVM_VERSION)"
+          $llvmBin = Join-Path $llvmRoot "bin"
+          if (-not (Test-Path -LiteralPath (Join-Path $llvmBin "clang.exe"))) {
+            New-Item -ItemType Directory -Force -Path $llvmRoot | Out-Null
+            $archive = Join-Path $env:RUNNER_TEMP $env:LLVM_WIN64_ARCHIVE
+            $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)/$($env:LLVM_WIN64_ARCHIVE)"
+            curl.exe -fsSL --retry 3 --retry-delay 5 -o $archive $url
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM $($env:LLVM_VERSION)" }
+            tar.exe -xf $archive --strip-components=1 -C $llvmRoot
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM archive" }
+            Remove-Item -LiteralPath $archive -Force
+          }
+          $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Download Win64 LLVM IR
+        uses: actions/download-artifact@v8
+        with:
+          name: ci-win64-ir
+          path: ${{ runner.temp }}\bloodyrar-win64-ir
+
+      - name: Compile IR + Nano Banana .ico & link bloodyrar-win-x64.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $irDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-ir"
+          $objDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-obj"
+          $outDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-out"
+          New-Item -ItemType Directory -Force -Path $objDir, $outDir | Out-Null
+
+          $manifest = @(Get-Content -LiteralPath (Join-Path $irDir "MANIFEST.txt"))
+          $llPaths = @($manifest | ForEach-Object { if ($_ -match '^([0-9]{4}-[^ ]+\.ll) [0-9]') { Join-Path $irDir $Matches[1] } })
+          $cflagsLine = ($manifest | Where-Object { $_ -like 'cflags: *' } | Select-Object -First 1)
+          $irCflags = @($cflagsLine.Substring(8).Trim() -split '\s+' | Where-Object { $_ -ne '' })
+          if (-not ($irCflags -contains "-Wno-override-module")) { $irCflags += "-Wno-override-module" }
+
+          $llPaths | ForEach-Object -Parallel {
+            $base = [System.IO.Path]::GetFileNameWithoutExtension($_)
+            $obj = Join-Path $using:objDir ($base + ".obj")
+            $flags = @($using:irCflags)
+            & clang.exe -c @flags $_ -o $obj
+            if ($LASTEXITCODE -ne 0) { throw "clang failed on $_ ($LASTEXITCODE)" }
+          } -ThrottleLimit ([Environment]::ProcessorCount)
+
+          $resPath = Join-Path $objDir "bloodyrar.res"
+          & rc.exe /nologo /fo $resPath "bloodyrar-blood\packaging\windows\bloodyrar.rc"
+          if ($LASTEXITCODE -ne 0) { throw "rc.exe failed ($LASTEXITCODE)" }
+
+          $objs = @(Get-ChildItem -LiteralPath $objDir -Filter "*.obj" | Sort-Object Name | ForEach-Object { $_.FullName })
+          $linkInputs = @($objs + $resPath)
+          $rsp = Join-Path $objDir "link.rsp"
+          $rspLines = @($linkInputs | ForEach-Object { '"' + ($_.Replace('\', '/').Replace('"', '\"')) + '"' })
+          [System.IO.File]::WriteAllText($rsp, (($rspLines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+
+          $outExe = Join-Path $outDir "bloodyrar-win-x64.exe"
+          $winLibs = @(
+            "kernel32.lib", "synchronization.lib", "bcrypt.lib", "ws2_32.lib",
+            "legacy_stdio_definitions.lib", "msvcrt.lib", "ucrt.lib", "vcruntime.lib"
+          )
+          & lld-link.exe /NOLOGO /Brepro /SUBSYSTEM:CONSOLE /STACK:8388608 /NODEFAULTLIB:libcmt `
+            /OPT:REF /OPT:SAFEICF /DEBUG:NONE `
+            "/OUT:$outExe" "@$rsp" @winLibs
+          if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($LASTEXITCODE)" }
+
+          $b = [System.IO.File]::ReadAllBytes($outExe)
+          $peOff = [System.BitConverter]::ToInt32($b, 0x3C)
+          $machine = [System.BitConverter]::ToUInt16($b, $peOff + 4)
+          $magic = [System.BitConverter]::ToUInt16($b, $peOff + 24)
+          if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A -or $machine -ne 0x8664 -or $magic -ne 0x020B) {
+            throw "Invalid PE32+ x64 image ($outExe)"
+          }
+          Write-Host "Verified PE32+ x64: $outExe ($($b.Length) bytes)"
+
+          & $outExe --version
+          if ($LASTEXITCODE -ne 0) { throw "--version failed" }
+          $crcOut = (& $outExe --crc32 123456789).Trim()
+          if ($crcOut -ne "CRC32=CBF43926") { throw "Unexpected CRC32 output: $crcOut" }
+          & $outExe --menu "Calques Paysage 2X.zip"
+          if ($LASTEXITCODE -ne 0) { throw "--menu failed" }
+
+          $smokeDir = Join-Path $env:RUNNER_TEMP "win-zip-smoke"
+          New-Item -ItemType Directory -Force -Path (Join-Path $smokeDir "src") | Out-Null
+          Set-Content -LiteralPath (Join-Path $smokeDir "src\hello.txt") -Value ("BloodyRAR Windows PE32+`n" * 12) -NoNewline
+          $zipPath = Join-Path $smokeDir "pack.zip"
+          $extDir = Join-Path $smokeDir "out"
+          & $outExe --zip $zipPath (Join-Path $smokeDir "src")
+          if ($LASTEXITCODE -ne 0) { throw "--zip failed" }
+          & $outExe --list $zipPath
+          if ($LASTEXITCODE -ne 0) { throw "--list failed" }
+          & $outExe --test $zipPath
+          if ($LASTEXITCODE -ne 0) { throw "--test failed" }
+          & $outExe --extract $zipPath $extDir
+          if ($LASTEXITCODE -ne 0) { throw "--extract failed" }
+          if (-not (Test-Path -LiteralPath (Join-Path $extDir "src\hello.txt"))) {
+            throw "Extracted file missing"
+          }
+          Write-Host "Windows .exe live ZIP smoke tests PASSED!"

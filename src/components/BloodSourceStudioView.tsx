@@ -176,7 +176,7 @@ export function BloodSourceStudioView({
               Code source BloodyRAR ({BLOOD_COMPILER_VERSION})
             </h1>
             <p className="mt-0.5 text-xs text-[var(--m3-on-surface-variant)]">
-              Workspace Blood natif (10 tests VM validés · 0 erreur blood lint), cdylib C-ABI, shader liquide WGSL et GitHub Page autonome.
+              Workspace Blood natif (11 tests VM validés · 0 erreur blood lint), moteur ZIP pur Blood, cdylib C-ABI et shader WGSL.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
