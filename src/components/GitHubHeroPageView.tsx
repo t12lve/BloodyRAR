@@ -20,24 +20,26 @@ interface GitHubHeroPageViewProps {
 
 type InstallTab = 'windows' | 'macos' | 'linux';
 
+const RELEASES_URL = `${REPO_URL}/releases/latest`;
+
 const INSTALL_COMMANDS: Record<
   InstallTab,
   { label: string; note: string; cmd: string }
 > = {
   windows: {
-    label: 'Windows 11',
-    note: 'Installe BloodyRAR (x64 ou ARM64) et enregistre le menu principal IExplorerCommand via Sparse MSIX.',
-    cmd: 'git clone https://github.com/t12lve/BloodyRAR && cd BloodyRAR\\bloodyrar-blood && .\\scripts\\install-win11-shell.ps1 -Arch x64',
+    label: 'Windows (.exe / .msi)',
+    note: 'Installeurs graphiques BloodyRAR_1.1.0_x64-setup.exe (NSIS + menu clic droit) et .msi sur GitHub Releases, ou installation CLI express :',
+    cmd: 'irm https://raw.githubusercontent.com/t12lve/BloodyRAR/main/bloodyrar-blood/scripts/install-windows.ps1 | iex',
   },
   macos: {
-    label: 'macOS ARM64',
-    note: 'Compile nativement pour Apple Silicon (Metal) avec l’extension Finder Sync (.appex).',
-    cmd: 'git clone https://github.com/t12lve/BloodyRAR && cd BloodyRAR/bloodyrar-blood && blood load . && blood build bloodyrar_cli.main --release --target aarch64-macos -o dist/bloodyrar-macos-arm64',
+    label: 'macOS (.dmg / .pkg)',
+    note: 'Installeurs natifs Apple Silicon & Intel (.dmg / .pkg) et pack universel BloodyRAR-macos-installer.tar.gz sur GitHub Releases :',
+    cmd: 'curl -fsSL https://github.com/t12lve/BloodyRAR/releases/latest/download/BloodyRAR-macos-installer.tar.gz | tar -xz && ./BloodyRAR-macos-installer/install-macos.command',
   },
   linux: {
-    label: 'Linux ARM64 / x64',
-    note: 'Vérifie, lint, exécute les 10 tests VM et compile le CLI natif ainsi que libbloodyrar_shell.so (cdylib).',
-    cmd: 'git clone https://github.com/t12lve/BloodyRAR && cd BloodyRAR/bloodyrar-blood && ./scripts/build-all-targets.sh',
+    label: 'Linux (.deb / .rpm / AppImage)',
+    note: 'Paquets .deb, .rpm, .AppImage (x64) + binaires natifs x64/ARM64 sur GitHub Releases, ou installation CLI + Dolphin/Nautilus :',
+    cmd: 'curl -fsSL https://raw.githubusercontent.com/t12lve/BloodyRAR/main/bloodyrar-blood/scripts/install-linux.sh | bash',
   },
 };
 
@@ -137,14 +139,15 @@ export function GitHubHeroPageView({
 
               {/* Primary CTA + Direct Product Links */}
               <div className="mt-7 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={onDownloadWorkspaceZip}
+                <a
+                  href={RELEASES_URL}
+                  target="_blank"
+                  rel="noreferrer"
                   className="inline-flex items-center gap-2 rounded-lg bg-[var(--m3-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--m3-on-primary)] hover:opacity-90 m3-transition whitespace-nowrap"
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
-                  Télécharger BloodyRAR (.zip)
-                </button>
+                  Télécharger (.exe, .msi, .deb, .rpm, .dmg)
+                </a>
                 <button
                   type="button"
                   onClick={onOpenManager}
@@ -154,10 +157,10 @@ export function GitHubHeroPageView({
                 </button>
                 <button
                   type="button"
-                  onClick={onOpenWin11Menu}
+                  onClick={onDownloadWorkspaceZip}
                   className="inline-flex items-center px-1.5 py-2.5 text-sm font-medium text-[var(--m3-on-surface-variant)] hover:text-[var(--m3-on-surface)] m3-transition whitespace-nowrap"
                 >
-                  Menu Windows 11
+                  Sources Blood (.zip)
                 </button>
               </div>
 
@@ -165,7 +168,7 @@ export function GitHubHeroPageView({
               <div className="mt-8 rounded-xl border border-[var(--m3-outline-variant)]/70 bg-[var(--m3-surface-container-low)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--m3-outline-variant)]/50">
                   <span className="text-xs font-medium text-[var(--m3-on-surface)]">
-                    Installation Blood 0.0.19
+                    Installeurs natifs tous OS
                   </span>
                   <div
                     role="tablist"

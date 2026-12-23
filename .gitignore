@@ -8,3 +8,8 @@ coverage/
 bloodyrar-blood/.blood/
 bloodyrar-blood/.blood-db/
 bloodyrar-blood/dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
+

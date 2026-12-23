@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v1.0.1)"
+        description: "Release tag to publish (e.g. v1.1.0)"
         required: true
         type: string
 
@@ -20,7 +20,7 @@ env:
 
 jobs:
   build-linux:
-    name: Build Linux x64 Blood CLI, cdylib, Bundles & Win64 IR
+    name: Build Linux Installers (.deb/.rpm/.AppImage), ARM64 CLI, macOS IR Pack & Win64 IR
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,6 +31,31 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+
+      - name: Install Linux desktop, packaging & ARM64 cross-link dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm \
+            gcc-aarch64-linux-gnu \
+            libc6-dev-arm64-cross
+
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: tauri-rel-linux-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/Cargo.lock') }}
+          restore-keys: |
+            tauri-rel-linux-
 
       - name: Install dependencies & verify web build
         run: |
@@ -47,7 +72,7 @@ jobs:
           ln -sf "$HOME/.blood/blood" "$HOME/.blood/bin/blood"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Verify and build native Blood 0.0.19 artifacts & Win64 MSVC IR
+      - name: Build native Blood 0.0.19 artifacts (Linux x64/ARM64, cdylib, Win64 IR & macOS IR)
         working-directory: bloodyrar-blood
         run: |
           blood load .
@@ -55,21 +80,69 @@ jobs:
           blood lint
           blood test --engine vm --all-reaching
           mkdir -p dist
+
+          # Native Linux x64 CLI + C-ABI cdylib + header
           blood build bloodyrar_cli.main --release -o dist/bloodyrar-linux-x64
           blood build bloodyrar_shell --release --emit cdylib --emit-header dist/bloodyrar_shell.h -o dist/libbloodyrar_shell-linux-x64.so
+
+          # Cross-compiled native Linux ARM64 ELF binary
+          BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target aarch64-unknown-linux-gnu -o "${RUNNER_TEMP}/br-linux-arm64-ir"
+          mkdir -p "${RUNNER_TEMP}/br-linux-arm64-obj"
+          CFLAGS="$(grep '^cflags:' "${RUNNER_TEMP}/br-linux-arm64-ir/MANIFEST.txt" | sed 's/^cflags: //')"
+          for f in "${RUNNER_TEMP}/br-linux-arm64-ir"/[0-9][0-9][0-9][0-9]-*.ll; do
+            base="$(basename "$f" .ll)"
+            # shellcheck disable=SC2086
+            clang -c ${CFLAGS} "$f" -o "${RUNNER_TEMP}/br-linux-arm64-obj/${base}.o"
+          done
+          aarch64-linux-gnu-gcc "${RUNNER_TEMP}/br-linux-arm64-obj"/*.o -o dist/bloodyrar-linux-arm64 -lm -lpthread -ldl
+          aarch64-linux-gnu-strip dist/bloodyrar-linux-arm64
+          file dist/bloodyrar-linux-arm64 | grep -qi "ARM aarch64"
+
+          # Windows x64 MSVC LLVM IR (handed off to windows-latest)
           BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target x86_64-pc-windows-msvc -o "${RUNNER_TEMP}/bloodyrar-win64-ir"
 
-      - name: Package Linux & source release assets
+          # Universal macOS Apple Silicon + Intel LLVM IR installer bundle
+          MAC_STAGE="${RUNNER_TEMP}/BloodyRAR-macos-installer"
+          rm -rf "${MAC_STAGE}"
+          mkdir -p "${MAC_STAGE}"
+          BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target aarch64-apple-darwin -o "${MAC_STAGE}/ir-macos-arm64"
+          BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target x86_64-apple-darwin -o "${MAC_STAGE}/ir-macos-x64"
+          install -m 0755 scripts/install-macos.command "${MAC_STAGE}/install-macos.command"
+          cp packaging/macos/BloodyRAR.icns "${MAC_STAGE}/BloodyRAR.icns"
+          cp packaging/macos/FinderSyncInfo.plist "${MAC_STAGE}/FinderSyncInfo.plist"
+          cp ../README.md "${MAC_STAGE}/README.md"
+          cp ../LICENSE "${MAC_STAGE}/LICENSE"
+          tar -czf dist/BloodyRAR-macos-installer.tar.gz -C "${RUNNER_TEMP}" BloodyRAR-macos-installer
+
+      - name: Build Tauri v2 Linux desktop installers (.deb, .rpm, .AppImage, pacman)
+        run: |
+          mkdir -p src-tauri/binaries
+          cp bloodyrar-blood/dist/bloodyrar-linux-x64 src-tauri/binaries/bloodyrar-cli-x86_64-unknown-linux-gnu
+          chmod +x src-tauri/binaries/bloodyrar-cli-x86_64-unknown-linux-gnu
+          NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --config src-tauri/tauri.sidecar.conf.json
+
+      - name: Package Linux, macOS universal & source release assets
         run: |
           mkdir -p release-assets-linux
+          cp src-tauri/target/release/bundle/deb/*.deb release-assets-linux/
+          cp src-tauri/target/release/bundle/rpm/*.rpm release-assets-linux/
+          cp src-tauri/target/release/bundle/appimage/*.AppImage release-assets-linux/
+          for p in src-tauri/target/release/bundle/pacman/*.tar.gz; do
+            if [ -f "$p" ]; then
+              cp "$p" "release-assets-linux/BloodyRAR-linux-pacman-x86_64.tar.gz"
+            fi
+          done
           cp bloodyrar-blood/dist/bloodyrar-linux-x64 release-assets-linux/
+          cp bloodyrar-blood/dist/bloodyrar-linux-arm64 release-assets-linux/
           cp bloodyrar-blood/dist/libbloodyrar_shell-linux-x64.so release-assets-linux/
           cp bloodyrar-blood/dist/bloodyrar_shell.h release-assets-linux/
+          cp bloodyrar-blood/scripts/install-linux.sh release-assets-linux/
+          cp bloodyrar-blood/dist/BloodyRAR-macos-installer.tar.gz release-assets-linux/
           (cd bloodyrar-blood && zip -rq ../release-assets-linux/BloodyRAR-blood-0.0.19.zip . -x ".blood/*" "dist/*")
           tar -czf release-assets-linux/BloodyRAR-web-dist.tar.gz -C dist .
           ls -lh release-assets-linux
 
-      - name: Upload Linux & source release artifacts
+      - name: Upload Linux & cross-OS release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: release-assets-linux
@@ -85,7 +158,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: Build Windows x64 Native bloodyrar-win-x64.exe
+    name: Build Windows x64 Installers (NSIS .exe, .msi), Portable Pack & Blood CLI .exe
     needs: [build-linux]
     runs-on: windows-latest
     defaults:
@@ -94,6 +167,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
 
       - name: Locate MSVC & Windows SDK
         run: |
@@ -122,6 +201,19 @@ jobs:
           path: C:\blood-ci-tools\llvm-${{ env.LLVM_VERSION }}
           key: win-llvm-${{ env.LLVM_VERSION }}-x64-v1
 
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: tauri-rel-win-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/Cargo.lock') }}
+          restore-keys: |
+            tauri-rel-win-
+
       - name: Provision LLVM ${{ env.LLVM_VERSION }} on cache miss
         run: |
           $llvmRoot = "C:\blood-ci-tools\llvm-$($env:LLVM_VERSION)"
@@ -144,14 +236,13 @@ jobs:
           name: release-win64-ir
           path: ${{ runner.temp }}\bloodyrar-win64-ir
 
-      - name: Compile, embed Nano Banana icon, link, smoke-test & package Windows x64
+      - name: Compile, embed Nano Banana icon, link & smoke-test bloodyrar-win-x64.exe
         run: |
           $ErrorActionPreference = 'Stop'
           $irDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-ir"
           $objDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-obj"
-          $stageDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-stage"
           $assetDir = Join-Path (Get-Location).Path "release-assets-windows"
-          New-Item -ItemType Directory -Force -Path $objDir, $stageDir, $assetDir | Out-Null
+          New-Item -ItemType Directory -Force -Path $objDir, $assetDir | Out-Null
 
           $manifest = @(Get-Content -LiteralPath (Join-Path $irDir "MANIFEST.txt"))
           $llPaths = @($manifest | ForEach-Object { if ($_ -match '^([0-9]{4}-[^ ]+\.ll) [0-9]') { Join-Path $irDir $Matches[1] } })
@@ -220,13 +311,38 @@ jobs:
           & $exePath --extract $zipSmoke (Join-Path $smokeDir "out")
           if ($LASTEXITCODE -ne 0) { throw "--extract failed" }
 
-          # Build portable Windows x64 zip bundle
-          Copy-Item -LiteralPath $exePath -Destination (Join-Path $stageDir "bloodyrar.exe")
+          # Stage Blood CLI as Tauri v2 Windows sidecar
+          New-Item -ItemType Directory -Force -Path "src-tauri\binaries" | Out-Null
+          Copy-Item -LiteralPath $exePath -Destination "src-tauri\binaries\bloodyrar-cli-x86_64-pc-windows-msvc.exe" -Force
+
+      - name: Build Tauri v2 Windows Desktop Installers (NSIS .exe & WiX .msi)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npx tauri build --bundles nsis,msi --config src-tauri/tauri.sidecar.conf.json
+          if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
+
+      - name: Collect Windows installers & build portable Windows x64 ZIP
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assetDir = Join-Path (Get-Location).Path "release-assets-windows"
+          $stageDir = Join-Path $env:RUNNER_TEMP "bloodyrar-win64-portable"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          Get-ChildItem -Path "src-tauri\target\release\bundle\nsis" -Filter "*.exe" | Copy-Item -Destination $assetDir -Force
+          Get-ChildItem -Path "src-tauri\target\release\bundle\msi" -Filter "*.msi" | Copy-Item -Destination $assetDir -Force
+          Copy-Item -LiteralPath "bloodyrar-blood\scripts\install-windows.ps1" -Destination $assetDir -Force
+
+          # Portable pack: Desktop GUI .exe + Blood CLI .exe + PS1 installer + Sparse MSIX
+          Copy-Item -LiteralPath "src-tauri\target\release\bloodyrar.exe" -Destination (Join-Path $stageDir "BloodyRAR.exe")
+          Copy-Item -LiteralPath (Join-Path $assetDir "bloodyrar-win-x64.exe") -Destination (Join-Path $stageDir "bloodyrar-cli.exe")
+          Copy-Item -LiteralPath "bloodyrar-blood\scripts\install-windows.ps1" -Destination (Join-Path $stageDir "install-windows.ps1")
           Copy-Item -LiteralPath "LICENSE" -Destination (Join-Path $stageDir "LICENSE")
           Copy-Item -LiteralPath "README.md" -Destination (Join-Path $stageDir "README.md")
           Copy-Item -LiteralPath "bloodyrar-blood\packaging\windows\AppxManifest.xml" -Destination (Join-Path $stageDir "AppxManifest.xml")
           Copy-Item -Recurse -LiteralPath "bloodyrar-blood\packaging\windows\Assets" -Destination (Join-Path $stageDir "Assets")
-          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath (Join-Path $assetDir "BloodyRAR-windows-x64.zip") -Force
+          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath (Join-Path $assetDir "BloodyRAR-windows-x64-portable.zip") -Force
           Get-ChildItem -LiteralPath $assetDir | Format-Table Name, Length
 
       - name: Upload Windows release artifacts

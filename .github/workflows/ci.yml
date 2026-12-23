@@ -44,15 +44,58 @@ jobs:
       - name: Build production web bundle
         run: npm run build
 
-  blood:
-    name: Blood 0.0.19 Check, Lint, Tests, Linux Build & Win64 IR
+  tauri-desktop:
+    name: Tauri v2 Desktop Rust Tests & Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install Blood 0.0.19 toolchain
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Linux GTK / WebKitGTK dependencies
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: tauri-ci-linux-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/Cargo.lock') }}
+          restore-keys: |
+            tauri-ci-linux-
+
+      - name: Build web frontend dist
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Tauri Rust unit tests & compile check
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo check --manifest-path src-tauri/Cargo.toml
+
+  blood:
+    name: Blood 0.0.19 Check, Lint, Tests, Linux x64/ARM64 & Win64 IR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Blood 0.0.19 toolchain & ARM64 cross-linker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           mkdir -p "$HOME/.blood/bin"
           curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz" -o /tmp/blood.tar.gz
           tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood"
@@ -68,7 +111,7 @@ jobs:
           blood lint
           blood test --engine vm --all-reaching
 
-      - name: Build native Linux CLI, C-ABI cdylib & verify ZIP roundtrip
+      - name: Build native Linux x64 & ARM64 CLI, C-ABI cdylib & verify ZIP roundtrip
         working-directory: bloodyrar-blood
         run: |
           mkdir -p dist
@@ -85,6 +128,18 @@ jobs:
           diff -r /tmp/ci-zip/src /tmp/ci-zip/out/src
           test -s dist/bloodyrar_shell.h
           test -s dist/libbloodyrar_shell.so
+
+          # Verify Linux ARM64 cross-compilation & link
+          BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target aarch64-unknown-linux-gnu -o "${RUNNER_TEMP}/br-linux-arm64-ir"
+          mkdir -p "${RUNNER_TEMP}/br-linux-arm64-obj"
+          CFLAGS="$(grep '^cflags:' "${RUNNER_TEMP}/br-linux-arm64-ir/MANIFEST.txt" | sed 's/^cflags: //')"
+          for f in "${RUNNER_TEMP}/br-linux-arm64-ir"/[0-9][0-9][0-9][0-9]-*.ll; do
+            base="$(basename "$f" .ll)"
+            # shellcheck disable=SC2086
+            clang -c ${CFLAGS} "$f" -o "${RUNNER_TEMP}/br-linux-arm64-obj/${base}.o"
+          done
+          aarch64-linux-gnu-gcc "${RUNNER_TEMP}/br-linux-arm64-obj"/*.o -o dist/bloodyrar-linux-arm64 -lm -lpthread -ldl
+          file dist/bloodyrar-linux-arm64 | grep -qi "ARM aarch64"
 
       - name: Emit Windows x64 MSVC LLVM IR
         working-directory: bloodyrar-blood

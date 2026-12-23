@@ -1,0 +1,113 @@
+name: Release macOS Native Installers (.dmg / .pkg)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach macOS installers to (e.g. v1.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS Apple Silicon & Intel (.dmg, .pkg & Blood CLI)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install web dependencies & build frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install Blood 0.0.19 macOS ARM64 toolchain
+        run: |
+          mkdir -p "$HOME/.blood/bin"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-macos-arm64.tar.gz" -o /tmp/blood.tar.gz
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood"
+          ln -sf "$HOME/.blood/blood" "$HOME/.blood/bin/blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Build native Blood 0.0.19 macOS ARM64 & Intel x64 CLI binaries
+        working-directory: bloodyrar-blood
+        run: |
+          blood load .
+          blood check
+          blood lint
+          blood test --engine vm --all-reaching
+          mkdir -p dist
+
+          # Native Apple Silicon (ARM64) Mach-O binary
+          blood build bloodyrar_cli.main --release -o dist/bloodyrar-macos-arm64
+          ./dist/bloodyrar-macos-arm64 --version
+          test "$(./dist/bloodyrar-macos-arm64 --crc32 123456789)" = "CRC32=CBF43926"
+
+          # Intel x64 Mach-O binary via Blood LLVM IR + Apple Clang
+          BLOOD_CPU=generic blood build bloodyrar_cli.main --release --emit ir --target x86_64-apple-darwin -o "${RUNNER_TEMP}/br-macos-x64-ir"
+          mkdir -p "${RUNNER_TEMP}/br-macos-x64-obj"
+          CFLAGS_RAW="$(grep '^cflags:' "${RUNNER_TEMP}/br-macos-x64-ir/MANIFEST.txt" | sed 's/^cflags: //')"
+          CFLAGS_CLEAN="$(echo "${CFLAGS_RAW}" | sed -E 's/--target=[^ ]+//g')"
+          for ll in "${RUNNER_TEMP}/br-macos-x64-ir"/[0-9][0-9][0-9][0-9]-*.ll; do
+            base="$(basename "${ll}" .ll)"
+            # shellcheck disable=SC2086
+            clang -c -arch x86_64 ${CFLAGS_CLEAN} -Wno-override-module "${ll}" -o "${RUNNER_TEMP}/br-macos-x64-obj/${base}.o"
+          done
+          clang -arch x86_64 "${RUNNER_TEMP}/br-macos-x64-obj"/*.o -o dist/bloodyrar-macos-x64 -Wl,-dead_strip
+          lipo -create dist/bloodyrar-macos-arm64 dist/bloodyrar-macos-x64 -output dist/bloodyrar-macos-universal
+          file dist/bloodyrar-macos-arm64 dist/bloodyrar-macos-x64 dist/bloodyrar-macos-universal
+
+      - name: Prepare Rust targets & Tauri Blood CLI sidecars
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          mkdir -p src-tauri/binaries
+          cp bloodyrar-blood/dist/bloodyrar-macos-arm64 src-tauri/binaries/bloodyrar-cli-aarch64-apple-darwin
+          cp bloodyrar-blood/dist/bloodyrar-macos-x64 src-tauri/binaries/bloodyrar-cli-x86_64-apple-darwin
+          chmod +x src-tauri/binaries/bloodyrar-cli-*
+
+      - name: Build Tauri v2 macOS Apple Silicon & Intel (.app + .dmg)
+        run: |
+          npx tauri build --target aarch64-apple-darwin --bundles app,dmg --config src-tauri/tauri.sidecar.conf.json
+          npx tauri build --target x86_64-apple-darwin --bundles app,dmg --config src-tauri/tauri.sidecar.conf.json
+
+      - name: Build macOS .pkg installer & upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          VERSION="${TAG_NAME#v}"
+          mkdir -p release-assets-macos
+          cp bloodyrar-blood/dist/bloodyrar-macos-arm64 release-assets-macos/
+          cp bloodyrar-blood/dist/bloodyrar-macos-x64 release-assets-macos/
+          cp bloodyrar-blood/dist/bloodyrar-macos-universal release-assets-macos/
+          cp src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets-macos/
+          cp src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg release-assets-macos/
+
+          # Package macOS .pkg installer (BloodyRAR.app + universal bloodyrar CLI)
+          PKG_ROOT="${RUNNER_TEMP}/pkg-root"
+          rm -rf "${PKG_ROOT}"
+          mkdir -p "${PKG_ROOT}/Applications" "${PKG_ROOT}/usr/local/bin"
+          cp -R src-tauri/target/aarch64-apple-darwin/release/bundle/macos/BloodyRAR.app "${PKG_ROOT}/Applications/"
+          install -m 0755 bloodyrar-blood/dist/bloodyrar-macos-universal "${PKG_ROOT}/usr/local/bin/bloodyrar"
+          ln -sf /usr/local/bin/bloodyrar "${PKG_ROOT}/usr/local/bin/bloodyrar-cli"
+          pkgbuild \
+            --root "${PKG_ROOT}" \
+            --identifier "org.bloodyrar.desktop" \
+            --version "${VERSION}" \
+            --install-location "/" \
+            "release-assets-macos/BloodyRAR_${VERSION}_macos.pkg"
+
+          ls -lh release-assets-macos
+          gh release upload "${TAG_NAME}" release-assets-macos/* --clobber

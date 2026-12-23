@@ -99,6 +99,21 @@ const METADATA = [
     summary: 'Script de vérification, lint, tests VM et compilation Blood (CLI + cdylib).',
   },
   {
+    path: 'scripts/install-linux.sh',
+    pkg: 'packaging',
+    summary: 'Installeur autonome Linux x64/ARM64 (binaire Blood, icône, Dolphin ServiceMenu et Nautilus).',
+  },
+  {
+    path: 'scripts/install-macos.command',
+    pkg: 'packaging',
+    summary: 'Installeur universel macOS ARM64/x64 assemblant le binaire natif Mach-O via Apple Clang.',
+  },
+  {
+    path: 'scripts/install-windows.ps1',
+    pkg: 'packaging',
+    summary: 'Installeur PowerShell Windows x64 sans UAC (CLI Blood, PATH utilisateur et menu Explorer).',
+  },
+  {
     path: 'scripts/install-win11-shell.ps1',
     pkg: 'packaging',
     summary: 'Script PowerShell compilant et enregistrant le menu Windows 11 (x64 et ARM64).',

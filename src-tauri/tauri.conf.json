@@ -1,0 +1,109 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "BloodyRAR",
+  "version": "1.1.0",
+  "identifier": "org.bloodyrar.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "BloodyRAR — Archiveur natif Dracula",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 900,
+        "minHeight": 620,
+        "resizable": true,
+        "backgroundColor": "#0B090C"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Archiveur natif WinRAR au thème Dracula propulsé par Blood 0.0.19",
+    "longDescription": "BloodyRAR est une alternative moderne à WinRAR au thème Dracula, intégrant le moteur d'archivage pur Blood 0.0.19 avec protection Zip-Slip, vérification CRC32 IEEE 802.3 et intégration menu contextuel.",
+    "copyright": "Copyright (c) 2026 t12lve",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["zip"],
+        "name": "BloodyRAR ZIP Archive",
+        "description": "Archive ZIP (BloodyRAR)",
+        "mimeType": "application/zip",
+        "role": "Editor"
+      },
+      {
+        "ext": ["rar"],
+        "name": "BloodyRAR RAR Archive",
+        "description": "Archive RAR (BloodyRAR)",
+        "mimeType": "application/x-rar",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["7z"],
+        "name": "BloodyRAR 7-Zip Archive",
+        "description": "Archive 7Z (BloodyRAR)",
+        "mimeType": "application/x-7z-compressed",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["tar", "gz", "zst"],
+        "name": "BloodyRAR Compressed Archive",
+        "description": "Archive compressée TAR / GZ / ZST (BloodyRAR)",
+        "mimeType": "application/x-tar",
+        "role": "Viewer"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "installMode": "currentUser",
+        "languages": ["French", "English"],
+        "displayLanguageSelector": true,
+        "installerHooks": "./nsis/hooks.nsh"
+      },
+      "wix": {
+        "language": "en-US"
+      }
+    },
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/kio/servicemenus/bloodyrar-servicemenu.desktop": "../bloodyrar-blood/packaging/linux/bloodyrar-servicemenu.desktop"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/kio/servicemenus/bloodyrar-servicemenu.desktop": "../bloodyrar-blood/packaging/linux/bloodyrar-servicemenu.desktop"
+        }
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "dmg": {
+        "windowSize": {
+          "width": 660,
+          "height": 420
+        }
+      }
+    }
+  }
+}
