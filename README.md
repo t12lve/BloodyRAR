@@ -6,6 +6,7 @@
 
 **Alternative WinRAR 100 % native GPU (zéro Tauri, zéro WebView, zéro Electron) — thème Dracula, lecture/extraction ZIP / RAR / 7Z / TAR.GZ / TAR.ZST, menu contextuel principal Windows 11 (`IExplorerCommand` COM + Sparse MSIX), moteur Blood 0.0.19 et mise à jour automatique vérifiée par SHA-256.**
 
+[![Blood 0.0.19](https://img.shields.io/badge/Blood-0.0.19-b81d34.svg)](./bloodyrar-blood/README.md)
 [![CI](https://github.com/t12lve/BloodyRAR/actions/workflows/ci.yml/badge.svg)](https://github.com/t12lve/BloodyRAR/actions/workflows/ci.yml)
 [![GitHub Pages](https://github.com/t12lve/BloodyRAR/actions/workflows/pages.yml/badge.svg)](https://t12lve.github.io/BloodyRAR/)
 [![Release](https://img.shields.io/github/v/release/t12lve/BloodyRAR?color=c8243c)](https://github.com/t12lve/BloodyRAR/releases)
