@@ -141,6 +141,8 @@ pub struct BloodyRarApp {
     new_folder_modal: Option<String>,
 
     delete_modal: Option<Vec<PathBuf>>,
+    /// Archive dont le sommaire est chiffré : (chemin, message d'erreur).
+    password_prompt: Option<(PathBuf, String)>,
 
     ctx: egui::Context,
     file_dialog: rfd::FileDialog,
@@ -195,6 +197,7 @@ impl BloodyRarApp {
             show_settings_modal: false,
             new_folder_modal: None,
             delete_modal: None,
+            password_prompt: None,
             ctx: cc.egui_ctx.clone(),
             file_dialog: rfd::FileDialog::new().set_parent(cc),
             quick_dirs: [
@@ -381,6 +384,10 @@ impl BloodyRarApp {
                         self.close_preview();
                         self.toast = None;
                     }
+                    Err(e) if needs_password(&e) && self.extract_dialog.is_none() => {
+                        self.toast = None;
+                        self.password_prompt = Some((path, e));
+                    }
                     Err(e) => self.toast = Some((e, true)),
                 }
             }
@@ -548,6 +555,7 @@ impl BloodyRarApp {
         open_dest_after: bool,
         work: impl FnOnce(&Arc<ProgressTracker>) -> Result<(), String> + Send + 'static,
     ) {
+        self.toast = None;
         let tracker = ProgressTracker::new();
         let (tr, ctx) = (Arc::clone(&tracker), self.ctx.clone());
         std::thread::spawn(move || {
@@ -729,7 +737,8 @@ impl BloodyRarApp {
                         )
                     };
 
-                    paint_crimson_liquid_bar(ui, if finished && err.is_none() { 1.0 } else { prog }, time_secs, self.skin, &bar_label);
+                    let fill = if err.is_some() { 0.0 } else if finished { 1.0 } else { prog };
+                    paint_crimson_liquid_bar(ui, fill, time_secs, self.skin, &bar_label);
                     if !finished {
                         ctx.request_repaint();
                     }
@@ -821,7 +830,7 @@ impl BloodyRarApp {
                         Some(d) if d.is_dir() => self.navigate_disk(d),
                         _ => self.refresh_current_view(),
                     }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(1240.0, 780.0)));
+                    grow_to_manager(&ctx);
                 }
             });
         });
@@ -924,12 +933,17 @@ impl BloodyRarApp {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if !dropped.is_empty() {
+        if !dropped.is_empty() && self.active_job.is_none() {
             if dropped.len() == 1 && dropped[0].is_file() && is_archive_path(&dropped[0]) {
                 self.open_archive_path(dropped[0].clone());
             } else {
                 self.open_create_dialog(dropped);
             }
+        }
+
+        // Une seule tâche à la fois : en lancer une seconde abandonnerait la première sans l'annuler.
+        if self.active_job.is_some() {
+            ui.disable();
         }
 
         // Top WinRAR-style native toolbar
@@ -975,27 +989,31 @@ impl BloodyRarApp {
                     }
 
                     let active_arc = self.current_archive_path();
-                    ui.add_enabled_ui(active_arc.is_some(), |ui| {
-                        if ui.button("Extraire vers...").clicked() {
-                            if let Some(arc) = active_arc.clone() {
-                                self.open_extract_dialog(arc);
-                            }
+                    // Bouton par bouton : un `add_enabled_ui` groupé ne passe pas à la ligne
+                    // et écrase le texte quand la fenêtre est étroite.
+                    let has_arc = active_arc.is_some();
+                    let button = |ui: &mut egui::Ui, label: &str| {
+                        ui.add_enabled(has_arc, egui::Button::new(label)).clicked()
+                    };
+                    if button(ui, "Extraire vers...") {
+                        if let Some(arc) = active_arc.clone() {
+                            self.open_extract_dialog(arc);
                         }
-                        if ui.button("Extraire ici").clicked() {
-                            if let Some(arc) = active_arc.clone() {
-                                let dest = arc
-                                    .parent()
-                                    .map(Path::to_path_buf)
-                                    .unwrap_or_else(|| PathBuf::from("."));
-                                self.start_extract_job(arc, dest, true, false);
-                            }
+                    }
+                    if button(ui, "Extraire ici") {
+                        if let Some(arc) = active_arc.clone() {
+                            let dest = arc
+                                .parent()
+                                .map(Path::to_path_buf)
+                                .unwrap_or_else(|| PathBuf::from("."));
+                            self.start_extract_job(arc, dest, true, false);
                         }
-                        if ui.button("Tester").clicked() {
-                            if let Some(arc) = active_arc.clone() {
-                                self.start_test_job(arc);
-                            }
+                    }
+                    if button(ui, "Tester") {
+                        if let Some(arc) = active_arc.clone() {
+                            self.start_test_job(arc);
                         }
-                    });
+                    }
 
                     if ui.button("Ouvrir archive...").clicked() {
                         if let Some(file) = self.file_dialog.clone()
@@ -1015,11 +1033,10 @@ impl BloodyRarApp {
                             self.new_folder_modal = Some(String::new());
                         }
                         let sel = self.selected_disk_paths();
-                        ui.add_enabled_ui(!sel.is_empty(), |ui| {
-                            if ui.button("Supprimer").clicked() {
-                                self.delete_modal = Some(sel);
-                            }
-                        });
+                        let delete = egui::Button::new("Supprimer");
+                        if ui.add_enabled(!sel.is_empty(), delete).clicked() {
+                            self.delete_modal = Some(sel);
+                        }
                     }
 
                     ui.separator();
@@ -1151,11 +1168,8 @@ impl BloodyRarApp {
                     }
                     if let Some((msg, is_err)) = &self.toast {
                         ui.separator();
-                        ui.label(
-                            RichText::new(msg)
-                                .size(11.5)
-                                .color(if *is_err { palette.danger } else { palette.success }),
-                        );
+                        let color = if *is_err { palette.danger } else { palette.success };
+                        ui.add(egui::Label::new(RichText::new(msg).size(11.5).color(color)).truncate());
                     }
                 });
             });
@@ -1181,11 +1195,14 @@ impl BloodyRarApp {
                         });
                     });
                     if let Some(name) = &self.preview_entry_name {
-                        ui.label(
-                            RichText::new(name)
-                                .monospace()
-                                .size(11.5)
-                                .color(palette.text_muted),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(name)
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(palette.text_muted),
+                            )
+                            .truncate(),
                         );
                     }
                     ui.horizontal(|ui| {
@@ -1201,10 +1218,10 @@ impl BloodyRarApp {
                         } else if let Some(bytes) = &self.preview_bytes {
                             match self.preview_tab {
                                 PreviewTab::Text => {
-                                    let text = String::from_utf8_lossy(bytes);
+                                    let text = printable_text(bytes);
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(text.as_ref()).monospace().size(11.5),
+                                            RichText::new(text).monospace().size(11.5),
                                         )
                                         .selectable(true),
                                     );
@@ -1252,7 +1269,7 @@ impl BloodyRarApp {
                         .resizable(true)
                         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                         .column(Column::exact(28.0))
-                        .column(Column::remainder().at_least(220.0))
+                        .column(Column::remainder().at_least(220.0).clip(true).resizable(false))
                         .column(Column::initial(110.0).at_least(80.0))
                         .column(Column::initial(150.0).at_least(100.0))
                         .column(Column::initial(170.0).at_least(130.0))
@@ -1314,10 +1331,10 @@ impl BloodyRarApp {
                                     } else {
                                         palette.text
                                     };
-                                    let resp = ui.selectable_label(
-                                        is_sel,
-                                        RichText::new(format!("{icon} {}", entry.name)).color(color),
-                                    );
+                                    let text =
+                                        RichText::new(format!("{icon} {}", entry.name)).color(color);
+                                    let resp =
+                                        ui.add(egui::Button::selectable(is_sel, text).truncate());
                                     if resp.clicked() {
                                         if ui.input(|i| i.modifiers.command) {
                                             if !self.selected_indices.remove(orig_idx) {
@@ -1452,7 +1469,7 @@ impl BloodyRarApp {
                         .striped(true)
                         .resizable(true)
                         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                        .column(Column::remainder().at_least(240.0))
+                        .column(Column::remainder().at_least(240.0).clip(true).resizable(false))
                         .column(Column::initial(95.0).at_least(75.0))
                         .column(Column::initial(95.0).at_least(75.0))
                         .column(Column::initial(65.0).at_least(55.0))
@@ -1492,10 +1509,9 @@ impl BloodyRarApp {
                                     } else {
                                         "📄"
                                     };
-                                    let resp = ui.selectable_label(
-                                        is_sel,
-                                        format!("{icon} {}", e.path),
-                                    );
+                                    let text = format!("{icon} {}", e.path);
+                                    let resp =
+                                        ui.add(egui::Button::selectable(is_sel, text).truncate());
                                     if resp.clicked() {
                                         self.selected_indices.clear();
                                         self.selected_indices.insert(*orig_idx);
@@ -1522,7 +1538,7 @@ impl BloodyRarApp {
                                     ui.label(if e.is_dir {
                                         "—".into()
                                     } else {
-                                        format!("{:.0}%", e.ratio_pct())
+                                        format!("{:.0}%", e.ratio_pct().round().max(0.0) + 0.0)
                                     });
                                 });
                                 row.col(|ui| {
@@ -1554,6 +1570,45 @@ impl BloodyRarApp {
         self.render_new_folder_modal(&ctx);
         self.render_settings_modal(&ctx);
         self.render_delete_modal(&ctx);
+        self.render_password_prompt(&ctx);
+    }
+
+    fn render_password_prompt(&mut self, ctx: &egui::Context) {
+        let Some((path, error)) = &self.password_prompt else {
+            return;
+        };
+        let palette = self.skin.palette();
+        let (mut open, mut close) = (false, false);
+        egui::Window::new("Mot de passe requis")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.add(egui::Label::new(path.file_name().unwrap_or_default().to_string_lossy()).truncate());
+                ui.label(RichText::new(error).size(11.5).color(palette.danger));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.archive_password)
+                        .password(true)
+                        .desired_width(260.0),
+                );
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if !field.lost_focus() && ui.memory(|m| m.focused().is_none()) {
+                    field.request_focus();
+                }
+                ui.horizontal(|ui| {
+                    open = ui.button("Ouvrir").clicked() || entered;
+                    close = ui.button("Annuler").clicked();
+                });
+            });
+        if open {
+            if let Some((path, _)) = self.password_prompt.take() {
+                self.open_archive_path(path);
+            }
+        } else if close {
+            self.password_prompt = None;
+            self.archive_password.clear();
+        }
     }
 
     fn render_extract_dialog(&mut self, ctx: &egui::Context) {
@@ -1853,7 +1908,7 @@ impl BloodyRarApp {
                         };
                         paint_crimson_liquid_bar(
                             ui,
-                            if finished && err.is_none() { 1.0 } else { prog },
+                            if err.is_some() { 0.0 } else if finished { 1.0 } else { prog },
                             time_secs,
                             self.skin,
                             &lbl,
@@ -2259,6 +2314,32 @@ fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     })
 }
 
+/// Agrandit la petite fenêtre autour de son centre : en gardant son coin haut-gauche,
+/// le gestionnaire déborderait de l'écran.
+fn grow_to_manager(ctx: &egui::Context) {
+    let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
+    let mut size = Vec2::new(1240.0, 780.0);
+    if let Some(m) = monitor {
+        size = size.min(m - Vec2::new(0.0, 60.0)); // barre des tâches
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(820.0, 520.0)));
+    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    if let (Some(outer), Some(m)) = (outer, monitor) {
+        let mut pos = outer.center() - size / 2.0;
+        // Écran principal seulement : les autres ont des coordonnées hors de ces bornes.
+        if outer.center().x >= 0.0 && outer.center().x <= m.x && outer.center().y <= m.y {
+            pos = pos.min((m - size - Vec2::new(0.0, 60.0)).to_pos2()).max(egui::Pos2::ZERO);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+    }
+}
+
+/// Messages de `archive` qui signalent un sommaire chiffré ou un mauvais mot de passe.
+fn needs_password(error: &str) -> bool {
+    let e = error.to_lowercase();
+    ["mot de passe", "chiffr", "password", "encrypt"].iter().any(|k| e.contains(k))
+}
+
 /// `None` tant que le thread travaille.
 fn poll<T>(rx: &Receiver<Result<T, String>>) -> Option<Result<T, String>> {
     match rx.try_recv() {
@@ -2324,6 +2405,19 @@ pub fn load_window_icon() -> Option<egui::IconData> {
         width: w,
         height: h,
     })
+}
+
+/// Les octets de contrôle d'un fichier binaire s'afficheraient en carrés vides.
+fn printable_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|&c| c != '\r')
+        .map(|c| match c {
+            '\n' | '\t' => c,
+            c if c.is_control() || c == char::REPLACEMENT_CHARACTER => '·',
+            c => c,
+        })
+        .collect()
 }
 
 fn format_hex_dump(bytes: &[u8]) -> String {

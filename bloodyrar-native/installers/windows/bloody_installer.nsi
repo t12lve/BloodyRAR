@@ -26,7 +26,10 @@ SetCompressor /SOLID lzma
 !define MUI_ICON "bloodyrar.ico"
 !define MUI_UNICON "bloodyrar.ico"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\BloodyRAR.exe"
+; Via explorer.exe : lancée directement, l'application hériterait des droits administrateur
+; et Windows bloquerait le glisser-déposer depuis l'Explorateur.
+!define MUI_FINISHPAGE_RUN "$WINDIR\explorer.exe"
+!define MUI_FINISHPAGE_RUN_PARAMETERS "$\"$INSTDIR\BloodyRAR.exe$\""
 !define MUI_FINISHPAGE_RUN_TEXT "Lancer BloodyRAR maintenant"
 
 !insertmacro MUI_PAGE_WELCOME

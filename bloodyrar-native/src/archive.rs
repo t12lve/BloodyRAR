@@ -574,7 +574,7 @@ pub fn list_archive(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEn
                 None => sevenz_rust2::Password::empty(),
             };
             let reader = sevenz_rust2::ArchiveReader::open(path, pw)
-                .map_err(|e| format!("Archive 7Z invalide ou mot de passe requis : {e}"))?;
+                .map_err(sevenz_error)?;
             let out = reader
                 .archive()
                 .files
@@ -669,7 +669,7 @@ pub fn preview_entry(
             if let Some(pw) = password.filter(|s| !s.is_empty()) {
                 let entry = zip
                     .by_name_decrypt(entry_path, pw.as_bytes())
-                    .map_err(|e| format!("Déchiffrement ZIP impossible : {e}"))?;
+                    .map_err(zip_error)?;
                 entry
                     .take(max_bytes as u64)
                     .read_to_end(&mut buf)
@@ -677,7 +677,7 @@ pub fn preview_entry(
             } else {
                 let entry = zip
                     .by_name(entry_path)
-                    .map_err(|e| format!("Lecture impossible (archive peut-être chiffrée) : {e}"))?;
+                    .map_err(zip_error)?;
                 entry
                     .take(max_bytes as u64)
                     .read_to_end(&mut buf)
@@ -899,10 +899,10 @@ fn extract_zip(
         }
         let mut entry = if let Some(pw) = password.filter(|s| !s.is_empty()) {
             zip.by_index_decrypt(i, pw.as_bytes())
-                .map_err(|e| format!("Mot de passe ZIP incorrect ou erreur : {e}"))?
+                .map_err(zip_error)?
         } else {
             zip.by_index(i)
-                .map_err(|e| format!("Erreur sur l'entrée #{i} (chiffrée ?) : {e}"))?
+                .map_err(zip_error)?
         };
         let raw_name = entry
             .name()
@@ -979,6 +979,26 @@ fn extract_rar(
     Ok(extracted)
 }
 
+fn zip_error(e: zip::result::ZipError) -> String {
+    use zip::result::ZipError as E;
+    match e {
+        E::UnsupportedArchive(E::PASSWORD_REQUIRED) => {
+            "Archive ZIP chiffrée : saisissez le mot de passe.".into()
+        }
+        E::InvalidPassword => "Mot de passe ZIP incorrect.".into(),
+        _ => format!("Archive ZIP illisible : {e}"),
+    }
+}
+
+fn sevenz_error(e: sevenz_rust2::Error) -> String {
+    use sevenz_rust2::Error as E;
+    match e {
+        E::PasswordRequired => "Archive 7Z chiffrée : saisissez le mot de passe.".into(),
+        E::MaybeBadPassword(_) => "Mot de passe 7Z incorrect (ou archive corrompue).".into(),
+        _ => format!("Archive 7Z invalide ou corrompue : {e}"),
+    }
+}
+
 fn extract_7z(
     archive_path: &Path,
     dest_dir: &Path,
@@ -991,12 +1011,13 @@ fn extract_7z(
         None => sevenz_rust2::Password::empty(),
     };
     let mut reader = sevenz_rust2::ArchiveReader::open(archive_path, pw)
-        .map_err(|e| format!("Archive 7Z invalide ou chiffrée : {e}"))?;
+        .map_err(sevenz_error)?;
     let total_files = reader.archive().files.len() as u64;
     let total_bytes: u64 = reader.archive().files.iter().map(|f| f.size).sum();
     tracker.files_total.store(total_files, Ordering::Relaxed);
     tracker.bytes_total.store(total_bytes, Ordering::Relaxed);
 
+    let pw_given = password.is_some_and(|s| !s.is_empty());
     let mut extracted = 0usize;
     let mut extract_err: Option<String> = None;
     let res = reader.for_each_entries(|entry, r| {
@@ -1031,9 +1052,12 @@ fn extract_7z(
         })
     });
     if let Some(err) = extract_err {
+        if pw_given && !tracker.cancelled.load(Ordering::Relaxed) {
+            return Err(format!("Mot de passe 7Z incorrect ou archive corrompue ({err})"));
+        }
         return Err(err);
     }
-    res.map_err(|e| format!("Erreur d'extraction 7Z : {e}"))?;
+    res.map_err(sevenz_error)?;
     Ok(extracted)
 }
 
@@ -1267,7 +1291,7 @@ pub fn test_archive(
                 None => sevenz_rust2::Password::empty(),
             };
             let mut reader =
-                sevenz_rust2::ArchiveReader::open(archive_path, pw).map_err(|e| e.to_string())?;
+                sevenz_rust2::ArchiveReader::open(archive_path, pw).map_err(sevenz_error)?;
             tracker
                 .files_total
                 .store(reader.archive().files.len() as u64, Ordering::Relaxed);
@@ -1295,7 +1319,7 @@ pub fn test_archive(
                     tracker.files_done.fetch_add(1, Ordering::Relaxed);
                     Ok(true)
                 })
-                .map_err(|e| e.to_string())?;
+                .map_err(sevenz_error)?;
         }
         ArchiveFormat::Tar | ArchiveFormat::TarGz | ArchiveFormat::TarZst => {
             let file = File::open(archive_path).map_err(|e| e.to_string())?;
@@ -1885,6 +1909,100 @@ mod tests {
         assert!(extract_archive(&out, &dest, Some("non"), true, &ProgressTracker::new()).is_err());
         extract_archive(&out, &dest, Some("clé"), true, &ProgressTracker::new()).unwrap();
         assert_eq!(fs::read(dest.join("s.txt")).unwrap(), b"secret");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    fn tar_with(entries: &[(tar::EntryType, &str, &[u8])]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (kind, path, data) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(*kind);
+            header.set_mode(0o644);
+            if *kind == tar::EntryType::Link {
+                header.set_size(0);
+                builder.append_link(&mut header, path, std::str::from_utf8(data).unwrap()).unwrap();
+            } else {
+                header.set_size(data.len() as u64);
+                // Écrit le nom tel quel : `append_data` retirerait le « ./ » testé ici.
+                header.as_old_mut().name[..path.len()].copy_from_slice(path.as_bytes());
+                header.set_cksum();
+                builder.append(&header, *data).unwrap();
+            }
+        }
+        builder.into_inner().unwrap()
+    }
+
+    #[test]
+    fn tar_root_entry_hard_link_and_truncation() {
+        use tar::EntryType as T;
+        let base = temp_dir("tar");
+        let tar = tar_with(&[
+            (T::Directory, "./", b""),
+            (T::Regular, "./1: intro.txt", b"bonjour"),
+            (T::Link, "copie.txt", b"1: intro.txt"),
+        ]);
+        let arc = base.join("a.tar");
+        fs::write(&arc, &tar).unwrap();
+        let dest = base.join("d");
+        let n = extract_archive(&arc, &dest, None, true, &ProgressTracker::new()).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(fs::read(dest.join("copie.txt")).unwrap(), b"bonjour");
+        assert!(test_archive(&arc, None, &ProgressTracker::new()).unwrap().ok());
+
+        let cut = base.join("cut.tar");
+        fs::write(&cut, &tar[..512 * 2 + 3]).unwrap();
+        assert!(test_archive(&cut, None, &ProgressTracker::new()).is_err());
+        assert!(extract_archive(&cut, &base.join("d2"), None, true, &ProgressTracker::new()).is_err());
+        assert_eq!(fs::read_dir(base.join("d2")).unwrap().count(), 0);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn concatenated_gzip_members_are_all_read() {
+        let base = temp_dir("gz");
+        let mut data = Vec::new();
+        for part in [b"un ", b"2e "] {
+            let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+            enc.write_all(part).unwrap();
+            data.extend(enc.finish().unwrap());
+        }
+        let arc = base.join("t.txt.gz");
+        fs::write(&arc, data).unwrap();
+        extract_archive(&arc, &base.join("d"), None, true, &ProgressTracker::new()).unwrap();
+        assert_eq!(fs::read(base.join("d/t.txt")).unwrap(), b"un 2e ");
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn failed_extraction_keeps_the_existing_file() {
+        let base = temp_dir("keep");
+        fs::write(base.join("s.txt"), b"secret").unwrap();
+        for fmt in [CreateFormat::Zip, CreateFormat::SevenZ] {
+            let out = base.join(format!("p.{}", fmt.ext()));
+            create_archive(&[base.join("s.txt")], &out, fmt, CompressionLevel::Store, None, &ProgressTracker::new()).unwrap();
+            let mut data = fs::read(&out).unwrap();
+            let at = data.windows(6).position(|w| w == b"secret").unwrap();
+            data[at] ^= 0xFF;
+            fs::write(&out, data).unwrap();
+            let dest = base.join(format!("d-{}", fmt.ext()));
+            fs::create_dir_all(&dest).unwrap();
+            fs::write(dest.join("s.txt"), b"ancien").unwrap();
+            assert!(extract_archive(&out, &dest, None, true, &ProgressTracker::new()).is_err(), "{fmt:?}");
+            assert_eq!(fs::read(dest.join("s.txt")).unwrap(), b"ancien");
+            assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        }
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn rar_volume_names() {
+        let base = temp_dir("vol");
+        for f in ["a.part01.rar", "a.part02.rar", "b.rar", "b.r00"] {
+            fs::write(base.join(f), b"").unwrap();
+        }
+        let two = vec![base.join("a.part01.rar"), base.join("a.part02.rar")];
+        assert_eq!(rar_volume_paths(&base.join("a.part02.rar")), two);
+        assert_eq!(rar_volume_paths(&base.join("b.rar")), vec![base.join("b.rar"), base.join("b.r00")]);
         fs::remove_dir_all(&base).unwrap();
     }
 }

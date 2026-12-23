@@ -131,6 +131,16 @@ pub fn apply_skin(ctx: &egui::Context, skin: BloodySkin) {
     visuals.widgets.active.fg_stroke = Stroke::new(1.2, Color32::WHITE);
     visuals.widgets.active.corner_radius = CornerRadius::same(6);
 
+    // En thème clair, le texte sombre doit rester lisible sur la sélection, et egui peint
+    // les titres en gras avec `active.fg_stroke` : du blanc les rendrait invisibles.
+    if !p.dark {
+        visuals.selection.bg_fill = p.accent_soft;
+        visuals.selection.stroke = Stroke::new(1.0, p.primary);
+        visuals.widgets.active.bg_fill = p.accent_soft;
+        visuals.widgets.active.weak_bg_fill = p.accent_soft;
+        visuals.widgets.active.fg_stroke = Stroke::new(1.2, p.text);
+    }
+
     ctx.set_visuals(visuals);
 }
 
@@ -156,23 +166,37 @@ pub fn paint_crimson_liquid_bar(
         let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
         painter.rect_filled(fill_rect, CornerRadius::same(7), p.primary_deep);
 
-        // Animated viscous crimson wave polygon
+        // Animated viscous crimson wave. Un maillage et non un « polygone convexe » (la vague ne
+        // l'est pas), avec le bas arrondi comme le cadre.
+        let fill_painter = painter.with_clip_rect(fill_rect);
         let steps = 28usize;
-        let mut pts = Vec::with_capacity(steps + 3);
         let wave_amp = if clamped > 0.02 && clamped < 0.995 { 2.8 } else { 0.8 };
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            let x = fill_rect.left() + fill_rect.width() * t;
-            let phase = (time_secs as f32) * 3.8 + t * 9.0;
+        let radius = 7.0_f32.min(fill_w / 2.0);
+        let corner = (0..=7).map(|i| radius * i as f32 / 7.0);
+        let mut offsets: Vec<f32> = (0..=steps)
+            .map(|i| fill_w * i as f32 / steps as f32)
+            .chain(corner.clone())
+            .chain(corner.map(|d| fill_w - d))
+            .collect();
+        offsets.sort_by(f32::total_cmp);
+
+        let mut mesh = egui::Mesh::default();
+        for (i, dx) in offsets.into_iter().enumerate() {
+            let phase = (time_secs as f32) * 3.8 + (dx / fill_w) * 9.0;
             let y_base = fill_rect.top() + fill_rect.height() * 0.28;
             let y = y_base + phase.sin() * wave_amp + (phase * 1.7).cos() * (wave_amp * 0.4);
-            pts.push(Pos2::new(x, y.clamp(fill_rect.top(), fill_rect.bottom())));
+            let inset = (radius - dx.min(fill_w - dx)).max(0.0);
+            let lift = radius - (radius * radius - inset * inset).max(0.0).sqrt();
+            let x = fill_rect.left() + dx;
+            mesh.colored_vertex(Pos2::new(x, y), p.primary);
+            mesh.colored_vertex(Pos2::new(x, fill_rect.bottom() - lift), p.primary);
+            if i > 0 {
+                let n = (i * 2) as u32;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n + 1, n);
+            }
         }
-        pts.push(Pos2::new(fill_rect.right(), fill_rect.bottom()));
-        pts.push(Pos2::new(fill_rect.left(), fill_rect.bottom()));
-
-        let fill_painter = painter.with_clip_rect(fill_rect);
-        fill_painter.add(egui::Shape::convex_polygon(pts, p.primary, Stroke::NONE));
+        fill_painter.add(mesh);
 
         // Top specular lacquer highlight sheen
         let sheen_x = fill_rect.left()

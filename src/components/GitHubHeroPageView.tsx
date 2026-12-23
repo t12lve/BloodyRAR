@@ -28,7 +28,7 @@ const INSTALL_COMMANDS: Record<
 > = {
   windows: {
     label: 'Windows (.exe Natif + Win11)',
-    note: 'Installeur natif GPU BloodyRAR-2.0.1-windows-x64-setup.exe (zéro WebView, menu principal Windows 11 IExplorerCommand + Sparse MSIX + mises à jour auto SHA-256) :',
+    note: 'Installeur natif GPU BloodyRAR-2.0.2-windows-x64-setup.exe (zéro WebView, menu principal Windows 11 IExplorerCommand + Sparse MSIX + mises à jour auto SHA-256) :',
     cmd: 'irm https://raw.githubusercontent.com/t12lve/BloodyRAR/main/bloodyrar-blood/scripts/install-windows.ps1 | iex',
   },
   macos: {
